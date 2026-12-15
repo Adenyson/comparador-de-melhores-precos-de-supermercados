@@ -146,6 +146,12 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=SITE, **kwargs)
 
+    def end_headers(self):
+        # Página sempre fresca: sem cache velho escondendo aba nova.
+        if self.path.split("?")[0] in ("/", "/index.html"):
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
+        super().end_headers()
+
     def log_message(self, formato, *args):
         sys.stderr.write("%s - %s\n" % (self.address_string(), formato % args))
 

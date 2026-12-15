@@ -88,7 +88,7 @@ details{margin:14px 0;color:var(--muted)}
   .thumb{height:210px}
   header{padding:22px 16px 18px}
 }
-.abas{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:22px auto 6px}
+.abas{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:0 auto;padding:14px 18px;position:sticky;top:0;z-index:30;background:rgba(244,246,243,.97);border-bottom:1px solid var(--line)}
 .aba-btn{font-size:1.15rem;font-weight:800;padding:16px 26px;border-radius:999px;border:2px solid var(--green);background:#fff;color:var(--green);cursor:pointer}
 .aba-btn.active{background:var(--green);color:#fff}
 .resumo{margin-top:10px;background:#f7faf7;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
@@ -201,6 +201,11 @@ details{margin:14px 0;color:var(--muted)}
   <section data-aba="mercadinhos" id="sec-lojas" class="hidden">
     <div class="sec-head"><h2>Meus mercadinhos</h2><p>Escolha aqui os mercadinhos que você quer comparar. Toque em <b>Adicionar</b> para marcar, toque de novo para desmarcar. Você pode escolher quantos quiser, de qualquer cidade. Depois é só abrir a aba <b>Comparar preços</b>.</p></div>
     <div class="lojas-box">
+      <div id="mercadinhos-sem-login" class="hidden" style="text-align:center;padding:10px 0 18px">
+        <p style="font-size:1.1rem;margin:0 0 12px">Para escolher seus mercadinhos, primeiro crie seu cadastro ou entre na sua conta.</p>
+        <button class="btn-grande" id="mercadinhos-criar-conta" type="button">Criar cadastro</button>
+        <button class="btn-simples" id="mercadinhos-entrar" type="button" style="padding:15px 24px;font-size:1.05rem">Entrar</button>
+      </div>
       <p class="passo">1. Selecione a cidade</p>
       <div class="filtros-lojas">
         <label class="campo"><span>Cidade</span><select id="filtro-cidade"><option value="">Todas as cidades</option></select></label>
@@ -636,7 +641,18 @@ function mostrarAba(aba){
   document.getElementById('aba-btn-mercadinhos').classList.toggle('active',aba==='mercadinhos');
 }
 document.getElementById('aba-btn-comparar').addEventListener('click',()=>mostrarAba('comparar'));
-document.getElementById('aba-btn-mercadinhos').addEventListener('click',()=>mostrarAba('mercadinhos'));
+document.getElementById('aba-btn-mercadinhos').addEventListener('click',()=>{
+  mostrarAba('mercadinhos');
+  document.getElementById('mercadinhos-sem-login').classList.toggle('hidden',!!EU.logado);
+});
+document.getElementById('mercadinhos-criar-conta').addEventListener('click',()=>{
+  mostrarForm('cadastro');
+  document.getElementById('inicio').scrollIntoView({behavior:'smooth'});
+});
+document.getElementById('mercadinhos-entrar').addEventListener('click',()=>{
+  mostrarForm('entrar');
+  document.getElementById('inicio').scrollIntoView({behavior:'smooth'});
+});
 // ---- Conta do usuário ----
 let EU={logado:false,minhas_lojas:[]};
 let modoAuth='cadastro';
