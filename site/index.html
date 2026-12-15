@@ -258,6 +258,7 @@ details{margin:14px 0;color:var(--muted)}
         <button class="btn-simples" id="limpar-filtros" type="button">Limpar filtros</button>
         <span class="note" id="contagem-lojas"></span>
       </div>
+      <p class="note" id="lojas-status" role="status" style="font-weight:700;min-height:1.4em"></p>
       <div id="lista-lojas">Carregando lojas…</div>
       <h3 style="margin:24px 0 0">Adicionar uma loja</h3>
       <p class="note">É rapidinho: escolha a rede, diga a cidade e o nome da loja. Na próxima atualização de preços, ela entra na comparação.</p>
@@ -281,7 +282,7 @@ details{margin:14px 0;color:var(--muted)}
       </details>
       <label class="campo"><span>Senha de administrador</span><input id="admin-senha" type="password" placeholder="Senha para poder alterar as lojas"></label>
       <button class="btn-grande" id="adicionar-loja" type="button">Adicionar loja</button>
-      <p class="note" id="lojas-status" style="margin-top:12px"></p>
+      
     </div>
   </section>
 </main>
@@ -599,12 +600,16 @@ document.getElementById('lista-lojas').addEventListener('click',async e=>{
   const minha=e.target.closest('[data-minha-loja]');
   if(minha){
     if(!EU.logado){ mostrarForm('cadastro'); document.getElementById('inicio').scrollIntoView({behavior:'smooth'}); status.textContent='Crie seu cadastro ou entre para escolher suas lojas.'; return; }
+    const textoBotao=minha.textContent;
+    minha.disabled=true; minha.textContent='Salvando…';
     try{
-      const r=await fetch(`minhas-lojas/${minha.dataset.minhaLoja}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({adicionar:minha.dataset.adicionar==='1'})});
-      if(!r.ok) throw new Error('Não foi possível salvar sua escolha.');
-      await carregarEu(); await carregarDados(); carregarLojas();
-      status.textContent=minha.dataset.adicionar==='1'?'Loja adicionada às suas lojas! Ela entra na comparação.':'Loja retirada das suas lojas.';
-    }catch(err){ status.textContent=err.message; }
+      const r=await fetch(`minhas-lojas/${encodeURIComponent(minha.dataset.minhaLoja)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({adicionar:minha.dataset.adicionar==='1'})});
+      const resp=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(resp.erro||'Não foi possível salvar sua escolha. Tente de novo.');
+      await carregarEu(); renderLojas();
+      status.textContent=minha.dataset.adicionar==='1'?'✅ Loja adicionada às suas lojas! Ela entra na comparação.':'Loja retirada das suas lojas.';
+      carregarDados().catch(()=>{});
+    }catch(err){ minha.disabled=false; minha.textContent=textoBotao; status.textContent='⚠️ '+err.message; }
     return;
   }
   const acao=e.target.closest('[data-loja-acao]');

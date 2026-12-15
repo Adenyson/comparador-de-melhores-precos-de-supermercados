@@ -207,7 +207,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self):
         rota = urlparse(self.path).path
-        m = re.fullmatch(r"/lojas/([a-z0-9-]+)", rota)
+        m = re.fullmatch(r"/lojas/([a-z0-9_-]+)", rota)
         if not m:
             self._json({"erro": "rota não encontrada"}, 404)
             return
@@ -248,7 +248,7 @@ class Handler(SimpleHTTPRequestHandler):
             self._redefinir_post(rota)
             return
         if rota in ("/cadastro", "/entrar", "/sair") or re.fullmatch(
-                r"/minhas-lojas/[a-z0-9-]+", rota):
+                r"/minhas-lojas/[a-z0-9_-]+", rota):
             self._auth_post(rota)
             return
         if rota in ("/acompanhar", "/acompanhar/remover"):
@@ -284,7 +284,7 @@ class Handler(SimpleHTTPRequestHandler):
                 conn.close()
             self._json({"status": "ok", "nome": nome})
             return
-        if rota == "/lojas" or re.fullmatch(r"/lojas/[a-z0-9-]+/(ativar|desativar)", rota):
+        if rota == "/lojas" or re.fullmatch(r"/lojas/[a-z0-9_-]+/(ativar|desativar)", rota):
             self._lojas_post(rota)
             return
         if rota != "/atualizar":
@@ -399,7 +399,7 @@ class Handler(SimpleHTTPRequestHandler):
             self._json({"status": "ok"},
                        cookie="sessao=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
             return
-        m = re.fullmatch(r"/minhas-lojas/([a-z0-9-]+)", rota)
+        m = re.fullmatch(r"/minhas-lojas/([a-z0-9_-]+)", rota)
         if m:
             usuario = usuario_da_sessao(self)
             if not usuario:
@@ -494,7 +494,7 @@ class Handler(SimpleHTTPRequestHandler):
         conn = banco.conectar()
         try:
             banco.garantir_schema(conn)
-            m = re.fullmatch(r"/lojas/([a-z0-9-]+)/(ativar|desativar)", rota)
+            m = re.fullmatch(r"/lojas/([a-z0-9_-]+)/(ativar|desativar)", rota)
             if m:
                 with conn.cursor() as cur:
                     cur.execute("UPDATE lojas SET ativa=%s WHERE id=%s",
