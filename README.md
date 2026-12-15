@@ -17,6 +17,14 @@ Comparador de preços no app dos folhetos válidos das lojas cadastradas,
 com varredura automática dos folhetos, histórico de preços dia após dia
 em banco PostgreSQL e página pública pelo Tailscale Funnel.
 
+## Regra do código comentado
+
+Todo código do programa deve estar comentado em português claro,
+explicando o que cada parte faz e por quê. O Adenyson vai estudar o
+código depois para aprender o que foi feito, então comentário não é
+enfeite: é parte da entrega. Código novo ou alterado já nasce
+comentado, pensando em quem está aprendendo.
+
 ## Lojas
 
 Não há limite de lojas nem de região. O cadastro fica na tabela `lojas`

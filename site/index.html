@@ -168,7 +168,10 @@ details{margin:14px 0;color:var(--muted)}
 body.fonte-grande{font-size:112.5%}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.barra-lateral,.menu-fundo{transition:none}}
 
-/* ===== Redesenho CX/UX 15/12/2026: decisoes dos especialistas ===== */
+/* ===== Redesenho CX/UX de 15/12/2026 =====
+   O Adenyson pediu para os especialistas decidirem a melhor interface.
+   Este bloco muda só a aparência: cores, espaçamentos, cartões e a
+   navegação inferior do celular. Nenhuma regra de preço muda aqui. */
 :root{--bg:#f2f5ef;--ink:#14231a;--muted:#5c6d61;--line:#dde6da;--radius:20px;--shadow:0 8px 24px rgba(16,55,32,.09);--amber:#e8930c}
 body{padding-bottom:0}
 header{padding:24px 18px 20px;border-radius:0 0 28px 28px}
@@ -202,7 +205,8 @@ section{padding:22px 0 4px}
 .grupo-banner{border-radius:14px}
 .resumo{border-radius:14px;background:#f4faf5}
 .btn-acao.lista[aria-pressed="true"]{background:var(--green-soft);border-color:var(--green);color:var(--green-dark)}
-/* navegacao inferior: polegar no celular */
+/* Navegação inferior: no celular, os botões principais ficam embaixo,
+   ao alcance do polegar, sem tirar o menu de três linhas do topo. */
 .nav-inferior{display:none}
 @media(max-width:760px){
   :root{--topbar-h:56px}
@@ -217,12 +221,15 @@ section{padding:22px 0 4px}
   .grid{gap:14px}
   header{border-radius:0 0 22px 22px}
 }
+/* Filtros recolhidos: interruptores, áreas, ordenação e atualização
+   ficam dentro de um botão "Filtros", para não ocuparem a tela toda
+   do celular. Só a barra superior fina fica fixa. */
 .filtros-box{margin-top:10px;background:#fff;border:1.5px solid var(--line);border-radius:16px;padding:4px 14px 12px}
 .filtros-box summary{cursor:pointer;font-weight:900;color:var(--green-dark);padding:12px 0 4px;font-size:1.02rem;list-style:none}
 .filtros-box summary::-webkit-details-marker{display:none}
 .filtros-box summary::after{content:" ▾"}
 .filtros-box[open] summary::after{content:" ▴"}
-/* lista de compras */
+/* Lista de compras: itens escolhidos e total da compra por mercado. */
 .lista-item{display:flex;gap:10px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:12px 0;flex-wrap:wrap}
 .qtd{display:inline-flex;align-items:center;gap:6px}
 .qtd button{width:40px;height:40px;border-radius:50%;border:1.5px solid var(--line);background:#fff;font-size:1.2rem;font-weight:900;cursor:pointer;color:var(--green-dark)}
@@ -451,6 +458,9 @@ const esc = t => String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>
 let DADOS=null, areaAtiva='todas';
 const FAVORITOS=new Set(JSON.parse(localStorage.getItem('comparador-favoritos')||'[]'));
 function salvarFavoritos(){localStorage.setItem('comparador-favoritos',JSON.stringify([...FAVORITOS]));}
+// Lista de compras guardada no aparelho da pessoa (localStorage):
+// é um objeto {nome do produto: quantidade}. Assim a lista continua
+// lá mesmo fechando e abrindo a página, sem precisar de conta.
 const LISTA=JSON.parse(localStorage.getItem('comparador-lista')||'{}');
 function salvarLista(){localStorage.setItem('comparador-lista',JSON.stringify(LISTA));}
 function economiaItem(item){const v=Object.values(item.precos||{}).filter(p=>p&&typeof p.preco==='number').map(p=>p.preco);return v.length>1?Math.max(...v)-Math.min(...v):0;}
@@ -486,6 +496,8 @@ function thumbHTML(item){
 }
 function precosHTML(item){
   const menor=menorPreco(item.precos);
+  // Preços ordenados do menor para o maior: a loja mais barata aparece
+  // primeiro no cartão; loja sem o produto vai para o fim da lista.
   const lojasOrdenadas=[...DADOS.lojas].sort((a,b)=>{
     const pa=item.precos?.[a.id]?.preco, pb=item.precos?.[b.id]?.preco;
     return (typeof pa==='number'?pa:Infinity)-(typeof pb==='number'?pb:Infinity);
@@ -808,6 +820,10 @@ document.addEventListener('click',async e=>{
     caixa.innerHTML='Não consegui carregar o histórico agora.';
   }
 });
+// Busca única: uma barra só filtra folhetos e catálogo online.
+// O botão de procurar nas lojas online aparece com o termo digitado.
+// O temporizador espera a pessoa parar de digitar para consultar o
+// catálogo, evitando uma consulta a cada letra.
 let catalogoTimer=null;
 document.getElementById('busca').addEventListener('input',()=>{
   render();
@@ -1020,6 +1036,9 @@ document.addEventListener('click',async e=>{
   carregarAcompanhados();
 });
 // ---- Abas: Comparar preços x Meus mercadinhos ----
+// Troca de aba: mostra só a área escolhida (comparar, mercadinhos ou
+// lista), marca o botão ativo no menu lateral e na navegação inferior
+// do celular, e volta para o topo da página.
 function mostrarAba(aba){
   document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('hidden',el.dataset.aba!==aba));
   document.getElementById('aba-btn-comparar').classList.toggle('active',aba==='comparar');
@@ -1109,6 +1128,7 @@ async function carregarEu(){
   document.getElementById('menu-cadastro').classList.toggle('hidden',!!EU.logado);
   document.getElementById('menu-entrar').classList.toggle('hidden',!!EU.logado);
   if(EU.logado) document.getElementById('auth-ola').textContent=EU.nome;
+  // Quem já entrou não precisa ver o guia de 3 passos de novo.
   document.querySelector('.passos').classList.toggle('hidden',!!EU.logado);
 }
 document.getElementById('esqueci-senha').addEventListener('click',async e=>{
@@ -1153,6 +1173,11 @@ document.getElementById('menu-fonte').addEventListener('click',e=>{
 });
 
 // ---- Lista de compras com total por mercado ----
+// A pessoa monta a lista tocando em "+ Lista" nos cartões. Aqui a
+// gente soma, para cada mercado da comparação, o preço no app de cada
+// item vezes a quantidade. Item sem preço no app naquele mercado entra
+// como "faltando": nunca inventamos preço para fechar a conta. Quem
+// tem menos itens faltando e o menor total é a compra mais barata.
 function itemDaLista(nome){
   const todos=[...(DADOS?.produtos||[]),...(DADOS?.limpeza_referencias||[])];
   return todos.find(p=>p.nome===nome)||null;
