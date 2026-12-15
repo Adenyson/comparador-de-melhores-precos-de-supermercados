@@ -300,3 +300,7 @@ assim, para avisar quando aparecer.
 - Imagem: oficial do catálogo quando o casamento nome/tamanho é forte,
   senão recorte do folheto, senão espaço reservado com o nome. Imagem
   errada é pior que nenhuma.
+
+## Experiência do usuário (CX/UX)
+
+O projeto tem um agente especialista em CX e UX. Papel, princípios, revisão das telas e fila de melhorias em [docs/agente-cx-ux.md](docs/agente-cx-ux.md).
