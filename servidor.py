@@ -7,6 +7,8 @@ frequência), expõe o histórico de preços por produto e o CSV, e faz uma
 ponte TCP local para o PostgreSQL (só em 127.0.0.1 do servidor, para o
 Power BI conectar via túnel SSH pelo Tailscale — nunca pelo Funnel).
 """
+# Papel no programa: atender a página e os pedidos dela (contas, lojas, comparação, busca e atualização).
+# Comentários em português para estudo: explicam o que cada parte faz e por quê.
 import csv
 import hashlib
 import hmac
@@ -34,6 +36,7 @@ _estado = {"rodando": False, "ultima": 0, "resultado": None, "erro": None}
 TOKEN_ADMIN_PATH = os.path.join(BASE, "admin-token.txt")
 
 
+# Confere se quem chamou apresentou o token de administrador guardado só no servidor.
 def token_admin_ok(handler):
     try:
         with open(TOKEN_ADMIN_PATH, encoding="utf-8") as f:
@@ -44,6 +47,7 @@ def token_admin_ok(handler):
     return bool(esperado) and hmac.compare_digest(recebido, esperado)
 
 
+# Cria o identificador curto da loja a partir do nome e da cidade (ex.: mercado-x-pacajus).
 def slug_loja(nome, cidade):
     import unicodedata
     texto = unicodedata.normalize("NFKD", f"{nome} {cidade or ''}")
@@ -51,6 +55,7 @@ def slug_loja(nome, cidade):
     return re.sub(r"[^a-z0-9]+", "-", texto.lower()).strip("-")[:60]
 
 
+# Monta o endereço da página de folhetos quando a rede segue um padrão conhecido, para a pessoa não precisar colar link técnico.
 def montar_url_folhetos(rede, cidade, slug):
     """Monta a URL dos folhetos a partir da rede/cidade quando dá, para a
     família não precisar caçar link técnico."""
@@ -63,6 +68,7 @@ def montar_url_folhetos(rede, cidade, slug):
 _trava = threading.Lock()
 
 
+# Dispara a varredura completa em segundo plano, com trava para rodar uma por vez e limite de frequência.
 def rodar_varredura():
     try:
         proc = subprocess.run(
@@ -85,12 +91,14 @@ def rodar_varredura():
 _tentativas_login = {}
 
 
+# Transforma a senha em resumo seguro (hash com sal) para nunca guardar a senha de verdade no banco.
 def hash_senha(senha):
     sal = secrets.token_bytes(16)
     derivado = hashlib.scrypt(senha.encode(), salt=sal, n=16384, r=8, p=1)
     return f"scrypt${sal.hex()}${derivado.hex()}"
 
 
+# Confere se a senha digitada bate com o hash guardado, sem revelar a senha original.
 def senha_confere(senha, guardado):
     try:
         _, sal_hex, derivado_hex = guardado.split("$")
@@ -101,6 +109,7 @@ def senha_confere(senha, guardado):
         return False
 
 
+# Descobre quem está logado pelo cookie de sessão; devolve vazio se ninguém estiver logado.
 def usuario_da_sessao(handler):
     cookie = handler.headers.get("Cookie", "")
     m = re.search(r"sessao=([A-Za-z0-9_-]+)", cookie)
@@ -124,6 +133,7 @@ def usuario_da_sessao(handler):
         conn.close()
 
 
+# Cria a sessão depois do login: cookie seguro no aparelho e registro no banco com validade.
 def criar_sessao(handler, usuario_id):
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
@@ -142,6 +152,7 @@ def criar_sessao(handler, usuario_id):
     return (f"sessao={token}; HttpOnly; SameSite=Lax; Path=/; "
             f"Max-Age={30 * 24 * 3600}{seguro}")
 
+# Envia o link de redefinição de senha para o e-mail cadastrado; sem SMTP configurado, registra só em log restrito.
 def enviar_email_redefinicao(email, link):
     """Envia o link por SMTP configurado em smtp.json (arquivo restrito
     no servidor, fora do GitHub: host, porta, usuario, senha, remetente).
@@ -181,19 +192,24 @@ def enviar_email_redefinicao(email, link):
     return "log"
 
 
+# Cuida de todas as visitas ao programa: página, dados, cadastro, login, lojas, busca online e atualização.
 class Handler(SimpleHTTPRequestHandler):
+    # Prepara o atendimento apontando a raiz dos arquivos para a pasta site/.
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=SITE, **kwargs)
 
+    # Acrescenta cabeçalhos de segurança e de não guardar página velha em cache antes de responder.
     def end_headers(self):
         # Página sempre fresca: sem cache velho escondendo aba nova.
         if self.path.split("?")[0] in ("/", "/index.html"):
             self.send_header("Cache-Control", "no-cache, must-revalidate")
         super().end_headers()
 
+    # Guarda o registro de visitas em arquivo de log em vez de poluir a tela do servidor.
     def log_message(self, formato, *args):
         sys.stderr.write("%s - %s\n" % (self.address_string(), formato % args))
 
+    # Responde em JSON (formato que a página entende), com cookie quando é login ou logout.
     def _json(self, obj, status=200, cookie=None):
         corpo = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(status)
@@ -205,6 +221,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(corpo)
 
+    # Atende pedidos de apagar: tirar loja das minhas, remover acompanhado etc., sempre conferindo quem está logado.
     def do_DELETE(self):
         rota = urlparse(self.path).path
         m = re.fullmatch(r"/lojas/([a-z0-9_-]+)", rota)
@@ -235,6 +252,7 @@ class Handler(SimpleHTTPRequestHandler):
         finally:
             conn.close()
 
+    # Lê o corpo do pedido enviado pela página e transforma em dados utilizáveis.
     def _corpo_json(self):
         try:
             tamanho = min(int(self.headers.get("Content-Length") or 0), 8192)
@@ -242,6 +260,7 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception:  # noqa: BLE001
             return {}
 
+    # Atende os envios da página e distribui para a função certa: contas, lojas, redefinição, acompanhar produto, forçar atualização.
     def do_POST(self):
         rota = urlparse(self.path).path
         if rota in ("/esqueci-senha", "/redefinir-senha"):
@@ -313,6 +332,7 @@ class Handler(SimpleHTTPRequestHandler):
                                 "das 3 lojas. Pode levar alguns minutos."}, 202)
 
 
+    # Fluxo esqueci minha senha: gera token de uso único com validade curta e troca a senha conferindo o token.
     def _redefinir_post(self, rota):
         corpo = self._corpo_json()
         if rota == "/esqueci-senha":
@@ -382,6 +402,7 @@ class Handler(SimpleHTTPRequestHandler):
         self._json({"status": "ok", "mensagem":
                     "Senha trocada! Entre com a nova senha."})
 
+    # Cadastro, login e logout: valida dados, guarda senha com hash e cria ou encerra a sessão.
     def _auth_post(self, rota):
         corpo = self._corpo_json()
         if rota == "/sair":
@@ -481,6 +502,7 @@ class Handler(SimpleHTTPRequestHandler):
         cookie = criar_sessao(self, linha[0])
         self._json({"status": "ok", "nome": linha[1]}, cookie=cookie)
 
+    # Adicionar, tirar e cadastrar lojas do usuário e do catálogo, conferindo permissão de administrador quando é catálogo global.
     def _lojas_post(self, rota):
         usuario = usuario_da_sessao(self)
         if not token_admin_ok(self) and not (usuario and usuario["admin"]):
@@ -532,6 +554,7 @@ class Handler(SimpleHTTPRequestHandler):
         finally:
             conn.close()
 
+    # Entrega a página e as consultas: dados publicados, lojas, quem sou eu, histórico do produto, CSV, catálogo online e busca online.
     def do_GET(self):
         rota = urlparse(self.path)
         if rota.path == "/eu":
@@ -716,6 +739,7 @@ class Handler(SimpleHTTPRequestHandler):
             super().do_GET()
 
 
+# Ponte local para o Power BI chegar ao PostgreSQL só pela rede privada, nunca pelo link público.
 def ponte_postgres():
     """TCP 5433 (só rede interna/127.0.0.1 do servidor) -> PostgreSQL.
     Serve para o Power BI via túnel SSH; não é publicado no Funnel."""
@@ -731,6 +755,7 @@ def ponte_postgres():
                          daemon=True).start()
 
 
+# Repasse de dados nos dois sentidos entre quem conectou na ponte e o banco.
 def _repassar(cliente, destino):
     try:
         remoto = socket.create_connection(destino, timeout=10)
@@ -738,6 +763,7 @@ def _repassar(cliente, destino):
         cliente.close()
         return
 
+    # Copia dados de um lado para o outro até a conexão fechar (usado pela ponte do Power BI).
     def bombear(origem, destino_sock):
         try:
             while True:

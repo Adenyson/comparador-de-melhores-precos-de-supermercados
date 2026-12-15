@@ -15,6 +15,8 @@ fossem da loja. Cada registro entra marcado com a fonte na nota.
 Também cadastra a melhor fonte de folheto conhecida por mercado e o
 registro (arquivo+hash) dos folhetos já baixados.
 """
+# Papel no programa: recuperar histórico verificável do último mês e registrar a fonte de folheto de cada mercado.
+# Comentários em português para estudo: explicam o que cada parte faz e por quê.
 import datetime
 import hashlib
 import os
@@ -74,6 +76,7 @@ CREATE TABLE IF NOT EXISTS folhetos_registro (
 """
 
 
+# Classifica a fonte de um folheto pelo endereço (site oficial, agregador, arquivo da web etc.) para registrar de onde veio.
 def tipo_fonte(url):
     if not url:
         return "sem folheto achável"
@@ -84,6 +87,7 @@ def tipo_fonte(url):
     return "site oficial da rede"
 
 
+# Grava na base o histórico recuperado do último mês, cadastra a fonte de folheto de cada mercado e registra os folhetos já baixados.
 def main():
     conn = banco.conectar()
     banco.garantir_schema(conn)

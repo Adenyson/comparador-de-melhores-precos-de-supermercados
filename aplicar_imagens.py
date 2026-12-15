@@ -4,6 +4,8 @@
 Baixa cada imagem da origem, salva em site/img/produtos/ e liga no
 banco. Só entra imagem com casamento forte já auditado no mapa.
 """
+# Papel no programa: ligar foto oficial auditada a cada produto.
+# Comentários em português para estudo: explicam o que cada parte faz e por quê.
 import json
 import os
 import sys
@@ -15,6 +17,7 @@ from varredura import baixar, log, regenerar_dados_json, salvar_imagem
 BASE = os.path.dirname(os.path.abspath(__file__))
 
 
+# Lê o mapa de imagens auditado, baixa cada foto oficial, salva no site e liga a imagem ao produto no banco.
 def main():
     with open(os.path.join(BASE, "imagens-mapa.json"), encoding="utf-8") as f:
         mapa = json.load(f)

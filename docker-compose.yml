@@ -1,3 +1,6 @@
+# Como o programa roda no servidor: um container só, memória limitada,
+# página só no endereço local (quem publica é o Tailscale Funnel) e
+# pastas do site, registros e folhetos guardadas fora do container.
 services:
   comparador-precos:
     build: .
@@ -5,6 +8,7 @@ services:
     container_name: comparador-precos
     restart: unless-stopped
     mem_limit: 512m
+    # Segredos ficam neste arquivo restrito do servidor, fora do GitHub.
     env_file:
       - .env.local
     environment:
@@ -19,6 +23,7 @@ services:
       # Ponte para o PostgreSQL (Power BI via túnel SSH): só localhost,
       # nunca publicada no Funnel nem na rede local.
       - "127.0.0.1:5433:5433"
+    # Pastas ligadas do servidor para dentro do container.
     volumes:
       - ./site:/app/site
       - ./logs:/app/logs

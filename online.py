@@ -4,6 +4,8 @@ Respeita os limites das plataformas: uma consulta por vez, sem contornar
 bloqueio. Se a plataforma recusar a leitura automática, a fonte volta
 marcada como bloqueada — nenhum preço é inventado.
 """
+# Papel no programa: buscar preço nas lojas online e no catálogo, sem inventar quando a plataforma bloqueia.
+# Comentários em português para estudo: explicam o que cada parte faz e por quê.
 import json
 import re
 import urllib.parse
@@ -13,6 +15,7 @@ UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 
 
+# Baixa uma página da internet identificando-se como navegador comum e devolve status e conteúdo.
 def _get(url, timeout=25):
     req = urllib.request.Request(url, headers={"User-Agent": UA,
                                                "Accept-Language": "pt-BR"})
@@ -20,6 +23,7 @@ def _get(url, timeout=25):
         return resp.status, resp.read()
 
 
+# Procura o termo no Mercado Livre e devolve as ofertas encontradas (preço, vendedor e link). Se bloquear, devolve marcado como bloqueado.
 def buscar_mercado_livre(termo, limite=5):
     url = ("https://api.mercadolibre.com/sites/MLB/search?q="
            + urllib.parse.quote(termo) + f"&limit={limite}")
@@ -38,6 +42,7 @@ def buscar_mercado_livre(termo, limite=5):
     return resultados
 
 
+# Procura o termo na Amazon Brasil e devolve as ofertas encontradas. Se bloquear, devolve marcado como bloqueado.
 def buscar_amazon(termo, limite=5):
     url = "https://www.amazon.com.br/s?k=" + urllib.parse.quote(termo)
     status, corpo = _get(url)
@@ -68,6 +73,7 @@ def buscar_amazon(termo, limite=5):
     return resultados
 
 
+# Procura o termo no catálogo online do Atacadão e devolve preço e link de cada item.
 def buscar_atacadao_catalogo(termo, limite=5):
     url = ("https://new.atacadao.com.br/api/catalog_system/pub/products/"
            "search?ft=" + urllib.parse.quote(termo) + "&_from=0&_to=9")
@@ -104,6 +110,7 @@ FONTES = [
 ]
 
 
+# Consulta todas as fontes online de uma vez e junta os resultados para a busca fora dos folhetos.
 def buscar_todas(termo):
     """Retorna (resultados, status_por_fonte). Fonte bloqueada é marcada,
     nunca contornada."""
@@ -123,6 +130,7 @@ TERMOS_RELEVANTES = ["arroz 5kg", "feijão 1kg", "café 500g", "leite 1l",
                      "farinha de trigo 1kg", "frango inteiro", "ovo 30 unidades"]
 
 
+# Traz os itens relevantes do catálogo online para aparecerem direto no app, sem esperar busca um a um.
 def catalogo_relevantes(termo=None):
     """Produtos de mercado mais relevantes do catálogo online do
     Atacadão (ou busca dentro do catálogo), sem duplicar."""

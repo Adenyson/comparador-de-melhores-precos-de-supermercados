@@ -6,6 +6,8 @@ data, loja, preço no app, validade, área/categoria e imagem, sem apagar os
 dias anteriores. A página lê a varredura publicada mais recente; o Power BI
 conecta no mesmo banco com usuário somente leitura (ver README).
 """
+# Papel no programa: guardar tudo no PostgreSQL (lojas, usuários, preços e histórico dia após dia).
+# Comentários em português para estudo: explicam o que cada parte faz e por quê.
 import os
 import re
 import unicodedata
@@ -156,12 +158,14 @@ WHERE h.data = (SELECT MAX(data) FROM vw_historico_precos);
 """
 
 
+# Padroniza o nome do produto (minúsculas, sem acento) para reconhecer o mesmo item em dias e lojas diferentes.
 def normalizar(nome):
     texto = unicodedata.normalize("NFKD", nome or "")
     texto = "".join(c for c in texto if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", " ", texto.lower()).strip()
 
 
+# Abre a conexão com o PostgreSQL usando as configurações do ambiente (nunca senha escrita no código).
 def conectar():
     return psycopg2.connect(
         host=os.environ.get("COMPARADOR_DB_HOST", "immich_postgres"),
@@ -174,6 +178,7 @@ def conectar():
     )
 
 
+# Cria as tabelas se ainda não existirem: lojas, produtos, ofertas, histórico, usuários, sessões e acompanhados. Rodar de novo não apaga nada.
 def garantir_schema(conn):
     with conn.cursor() as cur:
         cur.execute(SCHEMA)
@@ -190,6 +195,7 @@ def garantir_schema(conn):
     conn.commit()
 
 
+# Procura o produto pelo nome padronizado; se não existir, cadastra e devolve o identificador dele.
 def produto_id(conn, nome, area, categoria, imagem, data):
     nome_norm = normalizar(nome)
     with conn.cursor() as cur:
@@ -209,6 +215,7 @@ def produto_id(conn, nome, area, categoria, imagem, data):
         return cur.fetchone()[0]
 
 
+# Grava uma varredura inteira no banco: produtos, ofertas por loja e registro da varredura. Só publica para a página se a extração veio boa.
 def gravar_varredura(conn, produtos, origem, detalhes, publicar):
     """produtos: lista de dicts no formato do dados.json (nome, area, categoria,
     imagem, validade, nota, precos{loja: {preco, unidade, por_kg, por_litro,
@@ -252,6 +259,7 @@ def gravar_varredura(conn, produtos, origem, detalhes, publicar):
     return varredura_id
 
 
+# Monta os dados que a página mostra a partir da última varredura publicada, incluindo série histórica de cada item para o gráfico de linha.
 def dados_publicados(conn):
     """Monta o dados.json a partir da varredura publicada mais recente."""
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -348,6 +356,7 @@ def dados_publicados(conn):
     }
 
 
+# Grava preços do catálogo online marcados com a fonte, para entrarem no histórico sem se misturar com preço de folheto.
 def gravar_catalogo_online(conn, itens, loja_id="atacadao_tesouro"):
     """Grava preços do catálogo online no histórico, com a fonte marcada
     na nota e na unidade — nunca como preço no app de folheto."""

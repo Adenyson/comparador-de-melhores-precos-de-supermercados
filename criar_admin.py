@@ -5,6 +5,8 @@ A senha temporária vem da variável SENHA_ADMIN (arquivo restrito no
 servidor, fora do GitHub). Ele troca depois. As 3 lojas atuais entram
 como lojas dele.
 """
+# Papel no programa: criar a conta administradora inicial do Adenyson.
+# Comentários em português para estudo: explicam o que cada parte faz e por quê.
 import os
 import sys
 
@@ -13,6 +15,7 @@ import banco
 from servidor import hash_senha
 
 
+# Cria ou garante a conta administradora do Adenyson com senha vinda do ambiente e liga as lojas dele à conta.
 def main():
     senha = os.environ["SENHA_ADMIN"]
     conn = banco.conectar()

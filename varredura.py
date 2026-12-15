@@ -23,6 +23,8 @@ Uso:
     python3 varredura.py --migrar     # importa o site/dados.json atual
     python3 varredura.py --imagens    # completa imagens faltantes
 """
+# Papel no programa: baixar os folhetos do dia, ler produtos e preço no app e gravar no banco.
+# Comentários em português para estudo: explicam o que cada parte faz e por quê.
 import argparse
 import csv
 import datetime
@@ -66,6 +68,7 @@ sys.path.insert(0, BASE)
 import banco  # noqa: E402
 
 
+# Escreve mensagem com data e hora no registro da varredura, para acompanhar e diagnosticar depois.
 def log(msg):
     os.makedirs(LOG_DIR, exist_ok=True)
     linha = f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
@@ -74,12 +77,14 @@ def log(msg):
         f.write(linha + "\n")
 
 
+# Padroniza texto (minúsculas, sem acento) para comparar nomes vindos do folheto.
 def normalizar(texto):
     texto = unicodedata.normalize("NFKD", texto or "")
     texto = "".join(c for c in texto if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", " ", texto.lower()).strip()
 
 
+# Baixa arquivo ou página da internet com identificação de navegador e tempo limite.
 def baixar(url, referer=None, opener=None, timeout=60):
     req = urllib.request.Request(url, headers={
         "User-Agent": UA,
@@ -92,6 +97,7 @@ def baixar(url, referer=None, opener=None, timeout=60):
 
 
 # ---------------------------------------------------------------- Assaí
+# Descobre os folhetos válidos do Assaí no dia, com validade de cada jornal.
 def folhetos_assai(hoje, nid=ASSAI_NID, pagina=ASSAI_PAGINA):
     """Folhetos válidos hoje para o Assaí Taboão Centro, com páginas."""
     jar = CookieJar()
@@ -124,6 +130,7 @@ def folhetos_assai(hoje, nid=ASSAI_NID, pagina=ASSAI_PAGINA):
 
 
 # -------------------------------------------------------------- Atacadão
+# Descobre os folhetos válidos do Atacadão da loja pedida, com validade de cada jornal.
 def folhetos_atacadao(slug):
     """Tenta a API GraphQL da loja (OurStoreQuery). Retorna lista de
     folhetos com documentUrl, ou levanta exceção com o motivo."""
@@ -152,6 +159,7 @@ def folhetos_atacadao(slug):
     raise RuntimeError("GraphQL do Atacadão não respondeu (" + "; ".join(erros) + ")")
 
 
+# Transforma cada página do PDF do folheto em imagem, para o leitor de texto conseguir ler.
 def paginas_pdf(pdf_bytes, prefixo):
     os.makedirs(FOLHETOS_DIR, exist_ok=True)
     pdf_path = os.path.join(FOLHETOS_DIR, prefixo + ".pdf")
@@ -174,6 +182,7 @@ IGNORAR_NOME = {
 }
 
 
+# Lê o texto da imagem do folheto (OCR em português) guardando a posição de cada palavra.
 def ocr_palavras(imagem_path):
     """OCR com coordenadas. Retorna lista de palavras com caixa.
 
@@ -226,6 +235,7 @@ def ocr_palavras(imagem_path):
     return palavras, imagem.size
 
 
+# Acha na página os selos de preço no app, para saber qual preço é o do aplicativo.
 def marcadores_app_imagem_original(imagem_path):
     """A caixa "NO APP" é texto branco sobre roxo e some na máscara de
     preços. Uma segunda passada de OCR na imagem original acha o APP."""
@@ -268,6 +278,7 @@ def marcadores_app_imagem_original(imagem_path):
     return marcadores
 
 
+# Junta nome, preço no app e demais dados de cada item da página do folheto. Item incerto fica fora.
 def extrair_itens_pagina(imagem_path):
     """Extrai itens (nome, preço, é_preço_no_app, unidade, caixa) de uma
     página de folheto. Conservador: sem nome legível, item fica fora."""
@@ -348,6 +359,7 @@ FRANGO = ("frango", "coxa", "sobrecoxa", "sassami", "peito de frango",
           "file de peito", "coxinha da asa", "ave temperada", "peru")
 
 
+# Decide a área e a categoria do produto: Misturas/Carnes, Limpeza ou Mercado.
 def classificar(nome):
     n = normalizar(nome)
     if "linguica" in n:
@@ -378,6 +390,7 @@ def classificar(nome):
     return "mercado", "Mercearia"
 
 
+# Limpa o nome bruto lido do folheto e deixa um título legível para a tela.
 def titulo(nome_bruto):
     palavras = []
     for palavra in nome_bruto.split():
@@ -391,10 +404,12 @@ def titulo(nome_bruto):
 
 
 # --------------------------------------------------------------- imagens
+# Cria nome curto de arquivo a partir do nome do produto, sem acento nem espaço.
 def slug(nome):
     return re.sub(r"[^a-z0-9]+", "-", normalizar(nome)).strip("-")[:70]
 
 
+# Salva a foto do produto na pasta do site, reduzindo para tamanho leve sem distorcer.
 def salvar_imagem(conteudo, nome):
     from PIL import Image
 
@@ -408,6 +423,7 @@ def salvar_imagem(conteudo, nome):
     return arquivo
 
 
+# Procura a foto oficial do produto no catálogo do Atacadão com casamento estrito de nome, marca e tamanho.
 def imagem_catalogo_atacadao(nome):
     """Imagem oficial do produto no catálogo do Atacadão, só com
     correspondência forte de nome/tamanho. Nunca usa preço da API."""
@@ -443,6 +459,7 @@ def imagem_catalogo_atacadao(nome):
     return None
 
 
+# Recorta a foto do item da própria página do folheto quando não há foto oficial.
 def recorte_folheto(pagina_path, caixa, nome):
     from PIL import Image
 
@@ -458,6 +475,7 @@ def recorte_folheto(pagina_path, caixa, nome):
 
 
 # -------------------------------------------------------------- varredura
+# Lê todas as páginas de uma loja e junta os itens com preço no app, validade e fonte.
 def coletar_loja(paginas, loja_id, validade_texto, fonte_url):
     """paginas: lista de caminhos de imagem. Retorna dict nome_norm->item."""
     encontrados = {}
@@ -488,6 +506,7 @@ def coletar_loja(paginas, loja_id, validade_texto, fonte_url):
     return encontrados
 
 
+# Monta as referências fixas de limpeza (Omo 5L, água sanitária 5L, Pinho Sol) pelo menor preço por litro, sem substituir marca ou tamanho.
 def referencias_limpeza(produtos):
     """Marca as referências fixas a partir do que foi achado; ausente fica
     como 'não está nos folhetos de hoje', sem substituição."""
@@ -523,6 +542,7 @@ def referencias_limpeza(produtos):
     return resultado
 
 
+# Gera o arquivo CSV do histórico para baixar e abrir em planilha ou Power BI.
 def exportar_csv(conn):
     caminho = os.path.join(SITE, "historico.csv")
     with conn.cursor() as cur:
@@ -539,6 +559,7 @@ def exportar_csv(conn):
     return len(linhas)
 
 
+# Regera o dados.json da página a partir do banco, para a tela mostrar a última varredura publicada.
 def regenerar_dados_json(conn):
     dados = banco.dados_publicados(conn)
     if not dados:
@@ -557,6 +578,7 @@ def regenerar_dados_json(conn):
 
 
 
+# Lista as lojas ativas cadastradas que entram na varredura do dia.
 def lojas_ativas():
     conn = banco.conectar()
     try:
@@ -570,6 +592,7 @@ def lojas_ativas():
         conn.close()
 
 
+# Baixa as páginas dos folhetos e converte em imagens prontas para leitura.
 def _baixar_paginas(urls, prefixo, referer=None):
     os.makedirs(FOLHETOS_DIR, exist_ok=True)
     paginas = []
@@ -602,6 +625,7 @@ def _baixar_paginas(urls, prefixo, referer=None):
     return paginas
 
 
+# Coleta completa de uma loja Assaí: folhetos válidos, leitura das páginas e itens.
 def coletar_assai(loja, hoje):
     nid = int(loja["slug"]) if str(loja.get("slug") or "").isdigit() else None
     pagina = loja.get("url_folhetos") or ASSAI_PAGINA
@@ -619,6 +643,7 @@ def coletar_assai(loja, hoje):
                          for f in folhetos]
 
 
+# Coleta completa de uma loja Atacadão: folhetos válidos, leitura das páginas e itens.
 def coletar_atacadao(loja, hoje):
     slug_loja = loja.get("slug") or ""
     if not slug_loja and loja.get("url_folhetos"):
@@ -641,6 +666,7 @@ def coletar_atacadao(loja, hoje):
                           "fim": f.get("endsAt")} for f in folhetos]
 
 
+# Coleta de loja de outra rede pela página de folhetos cadastrada; se não der para ler, marca como não lida sem inventar preço.
 def coletar_generico(loja, hoje):
     """Rede sem adaptador conhecido: baixa a página de folhetos, procura
     PDFs/imagens de folheto e extrai com o mesmo parser. Se não achar
@@ -667,6 +693,7 @@ def coletar_generico(loja, hoje):
     return encontrados, [{"url": u} for u in links[:12]]
 
 
+# Coleta de loja online (Mercado Livre, Amazon, catálogo) marcando preço online e frete a conferir.
 def coletar_online(loja, hoje):
     """Loja online (Mercado Livre/Amazon): busca os produtos comparados e
     os acompanhados pelos usuários. Preço online, frete a conferir —
@@ -716,6 +743,7 @@ def coletar_online(loja, hoje):
     return encontrados, [{"fonte": loja["nome"], "itens": len(encontrados)}]
 
 
+# Escolhe o coletor certo conforme a rede da loja cadastrada.
 def coletar_loja_cadastrada(loja, hoje):
     rede = normalizar(loja.get("rede") or "")
     if "assai" in rede:
@@ -727,6 +755,7 @@ def coletar_loja_cadastrada(loja, hoje):
     return coletar_generico(loja, hoje)
 
 
+# Varredura completa: coleta todas as lojas ativas, grava no banco com histórico e só publica se a extração veio boa.
 def varredura(origem="manual"):
     hoje = datetime.date.today()
     log(f"=== Varredura {hoje} (origem: {origem}) ===")
@@ -819,6 +848,7 @@ def varredura(origem="manual"):
             "com_imagem": com_imagem, "erros": detalhes["erros"]}
 
 
+# Migração inicial: leva os dados antigos em JSON para o banco como primeiro dia de histórico.
 def migrar():
     """Importa o site/dados.json atual como primeiro dia do histórico."""
     with open(os.path.join(SITE, "dados.json"), encoding="utf-8") as f:
@@ -850,6 +880,7 @@ def migrar():
         conn.close()
 
 
+# Preenche fotos que faltam buscando no catálogo oficial, sem chutar foto de produto errado.
 def completar_imagens():
     """Busca imagem oficial para produtos publicados que estão sem."""
     conn = banco.conectar()
@@ -875,6 +906,7 @@ def completar_imagens():
         conn.close()
 
 
+# Importa o catálogo de lojas das regiões da família para o banco, disponíveis para inclusão.
 def importar_catalogo():
     """Cadastra as lojas verificáveis das regiões da família, inativas,
     prontas para o usuário adicionar com um toque."""

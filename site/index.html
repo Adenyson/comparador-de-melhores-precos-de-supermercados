@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Comparador de melhores preços de supermercados</title>
 <meta name="description" content="Compare preços no app dos mercados que você escolher, de qualquer cidade, e veja se a oferta está realmente barata pelo histórico.">
+<!-- Folha de estilos: cores, cartões, barra superior fixa, barra lateral e telas do celular e do computador. -->
 <style>
 :root{
   --bg:#f4f6f3; --card:#fff; --ink:#17211a; --muted:#68766c; --line:#e3e9e1;
@@ -452,24 +453,30 @@ section{padding:22px 0 4px}
   </div>
 </footer>
 
+<!-- Programa da tela: busca dados, desenha comparação, gráfico de histórico, mercadinhos, lista e conta. -->
 <script>
 const fmt = v => v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = t => String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let DADOS=null, areaAtiva='todas';
 const FAVORITOS=new Set(JSON.parse(localStorage.getItem('comparador-favoritos')||'[]'));
+// Guarda os favoritos no aparelho para continuarem lá ao reabrir a página.
 function salvarFavoritos(){localStorage.setItem('comparador-favoritos',JSON.stringify([...FAVORITOS]));}
 // Lista de compras guardada no aparelho da pessoa (localStorage):
 // é um objeto {nome do produto: quantidade}. Assim a lista continua
 // lá mesmo fechando e abrindo a página, sem precisar de conta.
 const LISTA=JSON.parse(localStorage.getItem('comparador-lista')||'{}');
+// Guarda a lista de compras no aparelho.
 function salvarLista(){localStorage.setItem('comparador-lista',JSON.stringify(LISTA));}
+// Calcula quanto se economiza no item: diferença entre o maior e o menor preço.
 function economiaItem(item){const v=Object.values(item.precos||{}).filter(p=>p&&typeof p.preco==='number').map(p=>p.preco);return v.length>1?Math.max(...v)-Math.min(...v):0;}
+// Monta os botões do cartão: adicionar à lista, favoritar e compartilhar no WhatsApp.
 function acoesCardHTML(nome,preco,loja){
   const fav=FAVORITOS.has(nome);
   const texto=encodeURIComponent(`Olha essa oferta: ${nome}${preco?` por ${fmt(preco)}`:''}${loja?` no ${loja}`:''}. Vi no Comparador de melhores preços de supermercados: https://servidor.tail99836a.ts.net`);
   const naLista=LISTA[nome]>0;
   return `<div class="acoes-card"><button class="btn-acao lista" type="button" data-lista="${esc(nome)}" aria-pressed="${naLista}">${naLista?'✓ Na lista ('+LISTA[nome]+')':'+ Lista'}</button><button class="btn-acao favorito" type="button" data-favorito="${esc(nome)}" aria-pressed="${fav}">${fav?'★ Favorito':'☆ Favoritar'}</button><a class="btn-acao whats" href="https://wa.me/?text=${texto}" target="_blank" rel="noopener">WhatsApp</a></div>`;
 }
+// Ordena os itens do jeito escolhido: recomendado, maior economia, menor preço ou nome.
 function ordenarItens(itens){
   const modo=document.getElementById('ordenar')?.value||'recomendado';
   const lista=[...itens];
@@ -480,20 +487,24 @@ function ordenarItens(itens){
 }
 
 
+// Acha o menor preço entre as lojas do item.
 function menorPreco(precos){
   const vals=Object.values(precos||{}).filter(p=>p && typeof p.preco==='number').map(p=>p.preco);
   return vals.length?Math.min(...vals):null;
 }
+// Reconhece empate entre os dois Atacadão para declarar empate em vez de fingir vencedor.
 function empateAtacadao(precos){
   const a=precos?.atacadao_tesouro?.preco, b=precos?.atacadao_regis?.preco;
   return typeof a==='number' && a===b;
 }
+// Mostra a foto do produto ou um espaço limpo com o nome quando não há foto verificada.
 function thumbHTML(item){
   if(item.imagem){
     return `<div class="thumb"><img src="${esc(item.imagem)}" alt="${esc(item.nome)}" loading="lazy"></div>`;
   }
   return `<div class="thumb"><div class="placeholder"><b>${esc(item.nome)}</b><span>Imagem ainda não disponível</span></div></div>`;
 }
+// Monta as linhas de preço por loja do cartão, menor primeiro e destacado em verde.
 function precosHTML(item){
   const menor=menorPreco(item.precos);
   // Preços ordenados do menor para o maior: a loja mais barata aparece
@@ -518,6 +529,7 @@ function precosHTML(item){
     return `<div class="price${best?' best':''}"><div class="store">${loja.nome}${best?'<span class="badge">menor no app</span>':''}<small>${loja.endereco}</small></div><div class="value">${fmt(p.preco)}<small>${extra}</small></div></div>`;
   }).join('')+'</div>';
 }
+// Monta a série do menor preço de cada dia para o gráfico de linha do histórico.
 function serieMenorDoDia(item){
   // Menor preço no app de cada dia entre as lojas que estão na comparação.
   const porDia={};
@@ -529,6 +541,7 @@ function serieMenorDoDia(item){
   }
   return Object.entries(porDia).sort().map(([data,preco])=>({data,preco}));
 }
+// Mini resumo abaixo do preço: gráfico de linha do histórico e veredito barato, normal ou caro.
 function resumoHTML(item){
   const serie=serieMenorDoDia(item);
   if(!serie.length) return '';
@@ -578,7 +591,9 @@ const TIPOS_EQUIVALENTES=[
  'sabonete líquido','sabonete','shampoo','desodorante','creme dental','escova','detergente','desinfetante','amaciante','álcool',
  'lava-roupas líquido','lava-roupas pó','lava-roupas','papel higiênico','guardanapo','toalha papel','fralda','hastes'
 ];
+// Tira acento e baixa a caixa para comparar nomes de produtos.
 function semAcento(t){return (t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');}
+// Reconhece tipo e quantidade do item para agrupar equivalentes que só mudam a marca.
 function analisarItem(item){
   const nome=item.nome||'';
   if(semAcento(nome).startsWith('linguica')) return null; // linguiça continua só Aurora, sem agrupar
@@ -616,6 +631,7 @@ function analisarItem(item){
   return {tipo:tipoTitulo,marca,qtd,qtdLabel,qtdKg,qtdLitro,
     chave:[item.area,item.categoria||'',semAcento(tipo),qtd].join('|')};
 }
+// Lista as ofertas do item por loja, com marca, preço e preço por quilo ou litro.
 function ofertasDoItem(item,analise){
   return DADOS.lojas.map(loja=>{
     const p=item.precos?.[loja.id];
@@ -626,6 +642,7 @@ function ofertasDoItem(item,analise){
     return {loja,preco:p.preco,unidade:p.unidade||'',porKg,porLitro,marca:analise?analise.marca:item.nome,item};
   }).filter(Boolean);
 }
+// Monta o cartão agrupado destacando qual marca e em qual mercado está mais barato.
 function grupoCardHTML(grupo){
   const itens=grupo.itens;
   const ofertas=itens.flatMap(({item,analise})=>ofertasDoItem(item,analise));
@@ -675,6 +692,7 @@ function grupoCardHTML(grupo){
     </div>
   </article>`;
 }
+// Agrupa os itens equivalentes e monta os cartões da área, respeitando a busca.
 function agruparHTML(itens,termo){
   const grupos=new Map(); const ordem=[];
   for(const item of itens){
@@ -701,6 +719,7 @@ function agruparHTML(itens,termo){
   }).join('');
 }
 
+// Monta o cartão de um produto: foto, nome, preços por loja, gráfico e ações.
 function cardHTML(item){
   const tags=[];
   if(item.categoria) tags.push(`<span class="tag">${item.categoria}</span>`);
@@ -721,6 +740,7 @@ function cardHTML(item){
     </div>
   </article>`;
 }
+// Desenha a tela de comparação inteira a partir dos dados, filtros e busca atuais.
 function render(){
   if(!DADOS) return;
   const termo=document.getElementById('busca').value.trim().toLowerCase();
@@ -759,6 +779,7 @@ function render(){
     s.classList.toggle('hidden', areaAtiva!=='todas' && s.dataset.area!==areaAtiva);
   });
 }
+// Busca os dados mais recentes do servidor e redesenha a comparação.
 async function carregarDados(){
   const r=await fetch('dados.json?v='+Date.now(),{cache:'no-store'});
   if(!r.ok) throw new Error('HTTP '+r.status);
@@ -767,6 +788,7 @@ async function carregarDados(){
   document.getElementById('nota').textContent=DADOS.nota||'';
   render();
 }
+// Botão que dispara a varredura de verdade no servidor e acompanha até terminar.
 async function forcarAtualizacao(){
   const btn=document.getElementById('forcar');
   const status=document.getElementById('refresh-status');
@@ -840,6 +862,7 @@ document.getElementById('busca').addEventListener('input',()=>{
   catalogoTimer=setTimeout(()=>carregarCatalogo(termo),600);
 });
 // Interruptores: o usuário escolhe mostrar mercados físicos e/ou online.
+// Aplica a escolha de mostrar ou não mercados físicos e lojas online.
 function aplicarInterruptores(){
   const fisicos=document.getElementById('mostrar-fisicos').checked;
   const online=document.getElementById('mostrar-online').checked;
@@ -861,12 +884,14 @@ aplicarInterruptores();
 const senhaAdmin=()=>document.getElementById('admin-senha').value;
 let LOJAS=[];
 const FILTROS=['cidade','uf','regiao','rede','bairro','busca','folheto','situacao'];
+// Preenche um filtro da tela de mercadinhos com os valores que existem no catálogo.
 function opcoesFiltro(id,valores,rotuloTodos){
   const sel=document.getElementById('filtro-'+id);
   const atual=sel.value;
   sel.innerHTML=`<option value="">${rotuloTodos}</option>`+
     [...new Set(valores.filter(Boolean))].sort().map(v=>`<option${v===atual?' selected':''}>${esc(v)}</option>`).join('');
 }
+// Aplica cidade, rede, bairro e demais filtros à lista de mercadinhos.
 function lojasFiltradas(){
   const f=Object.fromEntries(FILTROS.map(id=>[id,document.getElementById('filtro-'+id).value.trim().toLowerCase()]));
   return LOJAS.filter(l=>{
@@ -885,6 +910,7 @@ function lojasFiltradas(){
     return true;
   });
 }
+// Desenha a lista de mercadinhos logo no topo, com botão de adicionar ou tirar.
 function renderLojas(){
   const caixa=document.getElementById('lista-lojas');
   const lista=lojasFiltradas();
@@ -906,6 +932,7 @@ function renderLojas(){
       </div>
     </div>`).join('')).join('') || 'Nenhum mercadinho com esses filtros. Toque em Limpar filtros para ver todos.';
 }
+// Busca o catálogo de lojas do servidor e desenha a tela de mercadinhos.
 async function carregarLojas(){
   const caixa=document.getElementById('lista-lojas');
   try{
@@ -924,6 +951,7 @@ document.getElementById('limpar-filtros').addEventListener('click',()=>{
   FILTROS.forEach(id=>document.getElementById('filtro-'+id).value='');
   renderLojas();
 });
+// Envia adicionar ou tirar loja ao servidor e mostra o resultado para a pessoa.
 async function chamarLojas(url,metodo,corpo){
   const r=await fetch(url,{method:metodo,headers:{'Content-Type':'application/json','X-Admin-Token':senhaAdmin()},body:corpo?JSON.stringify(corpo):undefined});
   const resp=await r.json().catch(()=>({}));
@@ -975,6 +1003,7 @@ document.getElementById('lista-lojas').addEventListener('click',async e=>{
   }catch(err){ status.textContent='Não deu certo: '+err.message; }
 });
 carregarLojas();
+// Busca o catálogo online e mostra direto no app, com a busca digitada quando houver.
 async function carregarCatalogo(termo=''){
   const caixa=document.getElementById('catalogo-online');
   caixa.innerHTML='Carregando catálogo online…';
@@ -999,6 +1028,7 @@ document.getElementById('filtros').addEventListener('click',e=>{
   b.classList.add('active'); areaAtiva=b.dataset.area; render();
 });
 // ---- Busca fora dos folhetos + acompanhamento ----
+// Mostra os produtos acompanhados fora dos folhetos, com preço e histórico.
 async function carregarAcompanhados(){
   const caixa=document.getElementById('acompanhados');
   try{
@@ -1044,6 +1074,7 @@ document.addEventListener('click',async e=>{
 // Troca de aba: mostra só a área escolhida (comparar, mercadinhos ou
 // lista), marca o botão ativo no menu lateral e na navegação inferior
 // do celular, e volta para o topo da página.
+// Troca de tela: comparar, meus mercadinhos, lista de compras ou conta.
 function mostrarAba(aba){
   document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('hidden',el.dataset.aba!==aba));
   // O topo verde e o cartão de boas-vindas só aparecem na comparação.
@@ -1071,7 +1102,9 @@ document.getElementById('nav-mercadinhos').addEventListener('click',()=>{
 const barraLateral=document.getElementById('barra-lateral');
 const menuFundo=document.getElementById('menu-fundo');
 const menuAbrir=document.getElementById('menu-abrir');
+// Abre a barra lateral pelo seletor de três linhas no canto direito superior.
 function abrirMenu(){barraLateral.classList.add('aberta');menuFundo.classList.add('aberto');barraLateral.setAttribute('aria-hidden','false');menuAbrir.setAttribute('aria-expanded','true');}
+// Fecha a barra lateral.
 function fecharMenu(){barraLateral.classList.remove('aberta');menuFundo.classList.remove('aberto');barraLateral.setAttribute('aria-hidden','true');menuAbrir.setAttribute('aria-expanded','false');}
 menuAbrir.addEventListener('click',abrirMenu);
 document.getElementById('marca-inicio').addEventListener('click',e=>{e.preventDefault();fecharMenu();window.scrollTo({top:0,behavior:'smooth'});});
@@ -1097,6 +1130,7 @@ document.getElementById('mercadinhos-entrar').addEventListener('click',()=>{
 // ---- Conta do usuário ----
 let EU={logado:false,minhas_lojas:[]};
 let modoAuth='cadastro';
+// Mostra o formulário certo: criar cadastro, entrar ou esqueci minha senha.
 function mostrarForm(modo){
   modoAuth=modo;
   document.getElementById('auth-form').classList.remove('hidden');
@@ -1129,6 +1163,7 @@ document.getElementById('sair').addEventListener('click',async()=>{
   await fetch('sair',{method:'POST'});
   await carregarEu(); await carregarDados(); carregarLojas();
 });
+// Pergunta ao servidor quem está logado e quais são as lojas da pessoa.
 async function carregarEu(){
   try{ EU=await (await fetch('eu',{cache:'no-store'})).json(); }catch(e){ EU={logado:false,minhas_lojas:[]}; }
   document.getElementById('auth-botoes').classList.toggle('hidden',!!EU.logado);
@@ -1188,10 +1223,12 @@ document.getElementById('menu-fonte').addEventListener('click',e=>{
 // item vezes a quantidade. Item sem preço no app naquele mercado entra
 // como "faltando": nunca inventamos preço para fechar a conta. Quem
 // tem menos itens faltando e o menor total é a compra mais barata.
+// Acha os dados de um produto da lista de compras para somar o total por mercado.
 function itemDaLista(nome){
   const todos=[...(DADOS?.produtos||[]),...(DADOS?.limpeza_referencias||[])];
   return todos.find(p=>p.nome===nome)||null;
 }
+// Desenha a lista de compras com quantidade e total da compra em cada mercado.
 function renderLista(){
   const caixa=document.getElementById('lista-itens');
   const totais=document.getElementById('lista-totais');
