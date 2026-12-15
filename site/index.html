@@ -128,6 +128,14 @@ details{margin:14px 0;color:var(--muted)}
 
 .aba-btn{font-size:1.15rem;font-weight:800;padding:16px 26px;border-radius:999px;border:2px solid var(--green);background:#fff;color:var(--green);cursor:pointer}
 .aba-btn.active{background:var(--green);color:#fff}
+.grupo-banner{background:var(--green-soft);border:1.5px solid var(--green);border-radius:12px;padding:10px 12px;font-weight:800;color:var(--green-dark);line-height:1.4}
+.grupo-marcas{display:flex;flex-direction:column;gap:10px}
+.marca-linha{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px}
+.marca-linha.melhor{border-color:var(--green);background:#f4fbf6}
+.marca-linha .marca-nome-item{font-weight:900;font-size:1rem}
+.marca-linha .marca-completo{color:var(--muted);font-size:.82rem;margin-bottom:8px}
+.marca-linha .prices{margin-top:0}
+.tag.grupo{background:var(--green);color:#fff}
 .resumo{margin-top:10px;background:#f7faf7;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
 .resumo .veredito{font-weight:800;font-size:.95rem}
 .resumo .veredito.barato{color:var(--green)}
@@ -389,6 +397,145 @@ function resumoHTML(item){
   const fmtData=d=>d.split('-').reverse().slice(0,2).join('/');
   return `<div class="resumo"><div class="veredito ${classe}">${texto}</div>${grafico}<div class="legenda">Menor preço no app por dia · ${fmtData(serie[0].data)} a ${fmtData(serie[serie.length-1].data)} · hoje ${fmt(atual)}</div></div>`;
 }
+
+/* Agrupamento de equivalentes: mesmo tipo e mesma quantidade, mudando só a marca. */
+const TIPOS_EQUIVALENTES=[
+ 'filé coxas/sobrecoxas','filé de peito frango','peito frango sem osso/pele','peito frango com osso',
+ 'coxas/sobrecoxas','coxa frango','frango a passarinho','meio da asa','empanado frango','steak frango','sassami',
+ 'carne moída','hambúrguer bovino','hambúrguer','jerked beef dianteiro','jerked beef traseiro',
+ 'lombo suíno','costelinha suína','bisteca suína','costela suína','camarão','lasanha','pizza','pão queijo','pão alho',
+ 'arroz branco','arroz integral','arroz parboilizado','arroz','feijão carioca','feijão preto','feijão fradinho','feijão',
+ 'açúcar refinado','açúcar cristal','açúcar mascavo','açúcar','café','óleo girassol','óleo misto','óleo soja','óleo',
+ 'azeite','farinha láctea','farinha trigo','farinha mandioca','farinha','macarrão','leite condensado','leite coco','leite pó','leite zero lactose','leite integral','leite desnatado','leite semidesnatado','leite',
+ 'manteiga','margarina','requeijão','iogurte grego','iogurte','queijo muçarela','presunto','atum','sardinha',
+ 'molho tomate','maionese','ketchup','mostarda','vinagre maçã','vinagre','sal','milho pipoca','ervilha','azeitonas verdes sem caroço','azeitona',
+ 'batata palha','biscoito polvilho','pão forma','pão sovado','torrada','wafer','cookies','achocolatado','creme leite','creme culinário',
+ 'suco uva','suco','água coco','água sanitária','água','vinho','espumante','energético',
+ 'sabonete líquido','sabonete','shampoo','desodorante','creme dental','escova','detergente','desinfetante','amaciante','álcool',
+ 'lava-roupas líquido','lava-roupas pó','lava-roupas','papel higiênico','guardanapo','toalha papel','fralda','hastes'
+];
+function semAcento(t){return (t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');}
+function analisarItem(item){
+  const nome=item.nome||'';
+  if(semAcento(nome).startsWith('linguica')) return null; // linguiça continua só Aurora, sem agrupar
+  const norm=semAcento(nome);
+  let tipo=null;
+  for(const t of [...TIPOS_EQUIVALENTES].sort((a,b)=>b.length-a.length)){
+    const tn=semAcento(t);
+    if(norm===tn || norm.startsWith(tn+' ') || norm.startsWith(tn+'/')){ tipo=t; break; }
+  }
+  if(!tipo) return null;
+  if(tipo==='hambúrguer bovino') tipo='Hambúrguer';
+  let qtd=null, qtdLabel='', qtdKg=null, qtdLitro=null;
+  const multi=nome.match(/(\d+)\s*x\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l)\b/i);
+  const simples=nome.match(/(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|un|rolos?)\b/i);
+  const conv=(v,u)=>{ v=parseFloat(String(v).replace(',','.')); u=u.toLowerCase();
+    if(u==='g') return {chave:(v/1000)+'kg',kg:v/1000};
+    if(u==='kg') return {chave:v+'kg',kg:v};
+    if(u==='ml') return {chave:(v/1000)+'l',litro:v/1000};
+    if(u==='l') return {chave:v+'l',litro:v};
+    return {chave:v+u.replace(/s$/,'')}; };
+  if(multi){ const c=conv(multi[2],multi[3]); const total=parseFloat(multi[1])*(c.kg||c.litro||0);
+    qtd='multi'+multi[1]+'x'+c.chave; qtdLabel=multi[1]+'x'+multi[2]+multi[3].toLowerCase();
+    if(c.kg) qtdKg=total; if(c.litro) qtdLitro=total;
+  }else if(simples){ const c=conv(simples[1],simples[2]); qtd=c.chave; qtdLabel=simples[1]+simples[2].toLowerCase(); qtdKg=c.kg||null; qtdLitro=c.litro||null; }
+  if(!qtd){
+    const unidades=Object.values(item.precos||{}).filter(Boolean).map(p=>p.unidade);
+    if(!unidades.length || !unidades.every(u=>u==='kg')) return null;
+    qtd='por-kg'; qtdLabel='por kg';
+  }
+  let resto=nome.slice(tipo.length).trim();
+  resto=resto.replace(/(\d+\s*x\s*)?\d+(?:[.,]\d+)?\s*(kg|g|ml|l|un|rolos?)\b/gi,'').trim();
+  resto=resto.replace(/\b(tipos|galão|vidro)\b/gi,'').replace(/\s+/g,' ').trim();
+  const marca=resto||nome;
+  const tipoTitulo=tipo.charAt(0).toUpperCase()+tipo.slice(1);
+  return {tipo:tipoTitulo,marca,qtd,qtdLabel,qtdKg,qtdLitro,
+    chave:[item.area,item.categoria||'',semAcento(tipo),qtd].join('|')};
+}
+function ofertasDoItem(item,analise){
+  return DADOS.lojas.map(loja=>{
+    const p=item.precos?.[loja.id];
+    if(!p || typeof p.preco!=='number') return null;
+    let porKg=p.por_kg||null, porLitro=p.por_litro||null;
+    if(!porKg && analise?.qtdKg) porKg=p.preco/analise.qtdKg;
+    if(!porLitro && analise?.qtdLitro) porLitro=p.preco/analise.qtdLitro;
+    return {loja,preco:p.preco,unidade:p.unidade||'',porKg,porLitro,marca:analise?analise.marca:item.nome,item};
+  }).filter(Boolean);
+}
+function grupoCardHTML(grupo){
+  const itens=grupo.itens;
+  const ofertas=itens.flatMap(({item,analise})=>ofertasDoItem(item,analise));
+  const melhor=ofertas.length?ofertas.reduce((a,b)=>b.preco<a.preco?b:a):null;
+  const titulo=grupo.analise.tipo+(grupo.analise.qtdLabel?' '+grupo.analise.qtdLabel:'');
+  const imagem=(melhor&&melhor.item.imagem)?melhor.item:(itens.find(x=>x.item.imagem)||{}).item||itens[0].item;
+  const historico={}, precos={};
+  for(const {item} of itens){
+    for(const [loja,pontos] of Object.entries(item.historico||{})){
+      historico[loja]=[...(historico[loja]||[]),...pontos];
+    }
+    for(const [loja,p] of Object.entries(item.precos||{})){
+      if(p && typeof p.preco==='number' && (!precos[loja] || p.preco<precos[loja].preco)) precos[loja]=p;
+      else if(!(loja in precos)) precos[loja]=p;
+    }
+  }
+  const pseudo={nome:titulo,precos,historico};
+  const linhas=[...itens].sort((a,b)=>{
+    const ma=menorPreco(a.item.precos), mb=menorPreco(b.item.precos);
+    return (ma===null?Infinity:ma)-(mb===null?Infinity:mb);
+  }).map(({item,analise})=>{
+    const ofs=ofertasDoItem(item,analise).sort((a,b)=>a.preco-b.preco);
+    const ehMelhor=melhor && melhor.item===item;
+    const precosLinha=ofs.length?'<div class="prices">'+ofs.map(o=>{
+      const best=melhor && o.preco===melhor.preco && o.item===melhor.item;
+      const extra=o.porKg?fmt(o.porKg)+'/kg':(o.porLitro?fmt(o.porLitro)+'/L':'no app · '+o.unidade);
+      return `<div class="price${best?' best':''}"><div class="store">${esc(o.loja.nome)}${best?'<span class="badge">mais barato</span>':''}<small>${esc(o.loja.endereco||'')}</small></div><div class="value">${fmt(o.preco)}<small>${esc(extra)}</small></div></div>`;
+    }).join('')+'</div>':'<p class="note">Sem preço no app nas lojas da comparação.</p>';
+    return `<div class="marca-linha${ehMelhor?' melhor':''}">
+      <div class="marca-nome-item">${esc(analise.marca)}${ehMelhor?' <span class="badge">marca mais barata</span>':''}</div>
+      <div class="marca-completo">${esc(item.nome)}${item.validade?' · válido '+esc(item.validade):''}</div>
+      ${precosLinha}
+      <button class="btn-hist" type="button" data-hist="${esc(item.nome)}">Ver histórico de preço</button>
+      <div class="hist hidden"></div>
+    </div>`;
+  }).join('');
+  const banner=melhor?`<div class="grupo-banner">Mais barato: ${esc(melhor.marca)} no ${esc(melhor.loja.nome)} — ${fmt(melhor.preco)}${melhor.porKg?' ('+fmt(melhor.porKg)+'/kg)':(melhor.porLitro?' ('+fmt(melhor.porLitro)+'/L)':'')}</div>`:'';
+  return `<article class="card" data-nome="${esc(itens.map(x=>x.item.nome).join(' ').toLowerCase())}">
+    ${thumbHTML(imagem)}
+    <div class="body">
+      <h3 class="name">${esc(titulo)}</h3>
+      <div class="tags"><span class="tag grupo">${itens.length} marcas agrupadas</span><span class="tag">mesmo tipo e quantidade</span></div>
+      ${banner}
+      <div class="grupo-marcas">${linhas}</div>
+      ${resumoHTML(pseudo)}
+    </div>
+  </article>`;
+}
+function agruparHTML(itens,termo){
+  const grupos=new Map(); const ordem=[];
+  for(const item of itens){
+    const analise=analisarItem(item);
+    if(!analise){ ordem.push({solo:item}); continue; }
+    if(!grupos.has(analise.chave)){
+      const g={analise,itens:[]}; grupos.set(analise.chave,g); ordem.push({grupo:g});
+    }
+    grupos.get(analise.chave).itens.push({item,analise});
+  }
+  return ordem.map(entrada=>{
+    if(entrada.solo){
+      const item=entrada.solo;
+      return (!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))?cardHTML(item):'';
+    }
+    const g=entrada.grupo;
+    if(g.itens.length<2){
+      const item=g.itens[0].item;
+      return (!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))?cardHTML(item):'';
+    }
+    const bate=!termo || g.itens.some(({item})=>((item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))
+      || semAcento(g.analise.tipo).includes(semAcento(termo)));
+    return bate?grupoCardHTML(g):'';
+  }).join('');
+}
+
 function cardHTML(item){
   const tags=[];
   if(item.categoria) tags.push(`<span class="tag">${item.categoria}</span>`);
@@ -414,11 +561,11 @@ function render(){
   const ok=item=>!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo);
 
   const ordem=['Boi','Frango','Linguiça Aurora','Linguiça'];
-  const misturas=(DADOS.produtos||[]).filter(p=>p.area==='misturas' && ok(p));
+  const misturas=(DADOS.produtos||[]).filter(p=>p.area==='misturas');
   const cats=[...new Set(misturas.map(p=>p.categoria||'Outros'))]
     .sort((a,b)=>(ordem.indexOf(a)<0?99:ordem.indexOf(a))-(ordem.indexOf(b)<0?99:ordem.indexOf(b)));
   document.getElementById('misturas').innerHTML = misturas.length
-    ? cats.map(c=>`<h3 class="cat">${c}</h3><div class="grid">${misturas.filter(p=>(p.categoria||'Outros')===c).map(cardHTML).join('')}</div>`).join('')
+    ? cats.map(c=>{const html=agruparHTML(misturas.filter(p=>(p.categoria||'Outros')===c),termo);return html?`<h3 class="cat">${c}</h3><div class="grid">${html}</div>`:'';}).join('')
     : '<div class="empty">Nenhum item de mistura encontrado para essa busca.</div>';
 
   const limpeza=(DADOS.limpeza_referencias||[]).filter(ok);
@@ -426,12 +573,12 @@ function render(){
     ? limpeza.map(cardHTML).join('')
     : '<div class="empty">Nenhum item de limpeza encontrado para essa busca.</div>';
 
-  const mercado=(DADOS.produtos||[]).filter(p=>p.area==='mercado' && ok(p));
+  const mercado=(DADOS.produtos||[]).filter(p=>p.area==='mercado');
   const mordem=['Mercearia','Hortifruti','Frios','Congelados','Bebidas','Higiene','Limpeza','Bazar'];
   const mcats=[...new Set(mercado.map(p=>p.categoria||'Outros'))]
     .sort((a,b)=>(mordem.indexOf(a)<0?99:mordem.indexOf(a))-(mordem.indexOf(b)<0?99:mordem.indexOf(b)));
   document.getElementById('mercado').innerHTML = mercado.length
-    ? mcats.map(c=>`<h3 class="cat">${c} (${mercado.filter(p=>(p.categoria||'Outros')===c).length})</h3><div class="grid">${mercado.filter(p=>(p.categoria||'Outros')===c).map(cardHTML).join('')}</div>`).join('')
+    ? mcats.map(c=>{const lista=mercado.filter(p=>(p.categoria||'Outros')===c);const html=agruparHTML(lista,termo);return html?`<h3 class="cat">${c} (${lista.length})</h3><div class="grid">${html}</div>`:'';}).join('')
     : '<div class="empty">Ainda sem produtos de mercado nesta varredura dos folhetos. Assim que a próxima conferência completa rodar, eles aparecem aqui por categoria.</div>';
 
   const totM=(DADOS.produtos||[]).filter(p=>p.area==='misturas').length;
