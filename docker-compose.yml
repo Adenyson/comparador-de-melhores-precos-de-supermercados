@@ -7,7 +7,7 @@ services:
     image: comparador-precos:local
     container_name: comparador-precos
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 1g  # OCR de folheto precisa de folga; com 512m a varredura morria no meio
     # Segredos ficam neste arquivo restrito do servidor, fora do GitHub.
     env_file:
       - .env.local

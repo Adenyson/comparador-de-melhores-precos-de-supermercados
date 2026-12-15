@@ -1,6 +1,8 @@
 package br.com.adenyson.comparador;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.webkit.CookieManager;
@@ -38,11 +40,31 @@ public class MainActivity extends Activity {
         config.setDomStorageEnabled(true);
         config.setLoadWithOverviewMode(true);
         config.setUseWideViewPort(true);
+        // Botões da página precisam de JavaScript completo e de memória
+        // local; sem isso entrar, comparar e mercadinhos não respondem.
+        config.setJavaScriptCanOpenWindowsAutomatically(true);
+        config.setMediaPlaybackRequiresUserGesture(false);
+        config.setCacheMode(WebSettings.LOAD_DEFAULT);
         // Aceita cookies para o login da família continuar valendo
         // quando fechar e abrir o aplicativo de novo.
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
-        webView.setWebViewClient(new WebViewClient());
+        // Links do programa abrem dentro do app; link externo (WhatsApp,
+        // site da loja) abre no aplicativo certo do celular.
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (url.startsWith("https://servidor.tail99836a.ts.net")) {
+                    return false;
+                }
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Exception ignored) {
+                    // Sem aplicativo para o link: fica no app, sem quebrar.
+                }
+                return true;
+            }
+        });
         webView.setWebChromeClient(new WebChromeClient());
         // Endereço público do programa no servidor do Adenyson.
         webView.loadUrl("https://servidor.tail99836a.ts.net/");

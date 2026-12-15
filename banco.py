@@ -332,6 +332,20 @@ def dados_publicados(conn):
     for nome, item in produtos.items():
         if nome in historico:
             item["historico"] = historico[nome]
+    # Produtos com histórico de verdade (2+ dias) que não estão no folheto
+    # de hoje também aparecem na página, numa área própria de histórico:
+    # sem isso o gráfico existia no banco mas ninguém via na web.
+    historico_produtos = []
+    for nome, por_loja in historico.items():
+        dias = sorted({d for pontos in por_loja.values() for d, _ in pontos})
+        if len(dias) >= 2:
+            historico_produtos.append({
+                "nome": nome,
+                "historico": por_loja,
+                "precos": {loja_id: None for loja_id in por_loja},
+                "ultimo_dia": dias[-1],
+            })
+    historico_produtos.sort(key=lambda i: i["nome"])
     lista = list(produtos.values())
     limpeza = [p for p in lista if p.get("area") == "limpeza"]
     demais = [p for p in lista if p.get("area") != "limpeza"]
@@ -353,6 +367,7 @@ def dados_publicados(conn):
         "nota": detalhes.get("nota", ""),
         "limpeza_referencias": limpeza,
         "produtos": demais,
+        "historico_produtos": historico_produtos,
     }
 
 

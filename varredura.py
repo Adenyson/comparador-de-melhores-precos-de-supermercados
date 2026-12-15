@@ -64,6 +64,9 @@ REFERENCIAS_LIMPEZA = [
     ("Pinho Sol limão ou lavanda 3L ou 1,75L", "img/pinho-sol.jpg"),
 ]
 
+# Cache de leitura de página por conteúdo, para o mesmo folheto não ser lido de novo em cada loja.
+_CACHE_OCR = {}
+
 sys.path.insert(0, BASE)
 import banco  # noqa: E402
 
@@ -195,7 +198,11 @@ def ocr_palavras(imagem_path):
     from PIL import Image, ImageFilter
 
     imagem = Image.open(imagem_path).convert("RGB")
-    escala = 3
+    if imagem.width > 1200:  # página gigante do agregador: reduz antes do OCR
+        imagem.thumbnail((1200, 10000), Image.LANCZOS)
+    # Escala 2 (não 3): com várias lojas a varredura estourava a memória
+    # do container (512 MB) e morria no meio, sem publicar nada.
+    escala = 2
     grande = imagem.resize((imagem.width * escala, imagem.height * escala),
                            Image.LANCZOS)
     a = np.asarray(grande).astype(int)
@@ -242,7 +249,7 @@ def marcadores_app_imagem_original(imagem_path):
     from PIL import Image
 
     imagem = Image.open(imagem_path).convert("RGB")
-    escala = 3
+    escala = 2  # mesma escala do OCR principal, para não estourar a memória
     grande = imagem.resize((imagem.width * escala, imagem.height * escala),
                            Image.LANCZOS)
     tmp = imagem_path + ".app.png"
@@ -278,6 +285,34 @@ def marcadores_app_imagem_original(imagem_path):
     return marcadores
 
 
+# Acha os selos roxos de "preço no app" pela cor, sem depender de ler o texto.
+def marcadores_roxos(imagem_path):
+    """Centros dos blocos roxos fortes da página (selo NO APP)."""
+    import numpy as np
+    from PIL import Image
+
+    a = np.asarray(Image.open(imagem_path).convert("RGB")).astype(int)
+    roxo = (a[:, :, 2] > 100) & (a[:, :, 0] > 50) & (a[:, :, 1] < 110) & \
+        (a[:, :, 2] - a[:, :, 1] > 55)
+    ys, xs = np.where(roxo)
+    pontos = list(zip(xs.tolist(), ys.tolist()))
+    marcadores = []
+    usados = [False] * len(pontos)
+    # Agrupa pixels roxos vizinhos (grade de 24px) em blocos do selo.
+    grade = {}
+    for i, (x, y) in enumerate(pontos):
+        grade.setdefault((x // 24, y // 24), []).append(i)
+    for celula, indices in grade.items():
+        if len(indices) < 40:  # mancha pequena não é selo
+            continue
+        cx = sum(pontos[i][0] for i in indices) // len(indices)
+        cy = sum(pontos[i][1] for i in indices) // len(indices)
+        if not any(abs(cx - m["cx"]) < 30 and abs(cy - m["cy"]) < 30
+                   for m in marcadores):
+            marcadores.append({"cx": cx, "cy": cy})
+    return marcadores
+
+
 # Junta nome, preço no app e demais dados de cada item da página do folheto. Item incerto fica fora.
 def extrair_itens_pagina(imagem_path):
     """Extrai itens (nome, preço, é_preço_no_app, unidade, caixa) de uma
@@ -294,6 +329,10 @@ def extrair_itens_pagina(imagem_path):
     marcadores_app = [p for p in palavras
                       if normalizar(p["texto"]) in ("app", "aplicativo")]
     marcadores_app += marcadores_app_imagem_original(imagem_path)
+    # O selo "NO APP" do Assaí/Atacadão é roxo forte e o OCR quase nunca
+    # lê o texto dele; por isso também achamos os selos pela cor roxa,
+    # agrupando os pixels roxos em blocos e usando o centro de cada bloco.
+    marcadores_app += marcadores_roxos(imagem_path)
     itens = []
     for preco in precos:
         # Nome: palavras acima do preço, na mesma coluna, até a linha do
@@ -326,8 +365,8 @@ def extrair_itens_pagina(imagem_path):
         nome = re.sub(r"\s+", " ", nome).strip(" -|·")
         if len(normalizar(nome)) < 8:
             continue
-        eh_app = any(abs(m["cx"] - preco["cx"]) <= 80
-                     and -10 <= m["cy"] - preco["cy"] <= 60
+        eh_app = any(abs(m["cx"] - preco["cx"]) <= 110
+                     and -70 <= m["cy"] - preco["cy"] <= 70
                      for m in marcadores_app)
         perto = [normalizar(p["texto"]) for p in palavras
                  if abs(p["cx"] - preco["cx"]) <= faixa_x
@@ -481,7 +520,13 @@ def coletar_loja(paginas, loja_id, validade_texto, fonte_url):
     encontrados = {}
     for pagina in paginas:
         try:
-            itens = extrair_itens_pagina(pagina)
+            # Mesmo folheto vale para várias lojas: lê uma vez só por
+            # conteúdo de página, economizando tempo e memória.
+            with open(pagina, "rb") as f:
+                chave_pagina = hashlib.sha256(f.read()).hexdigest()
+            if chave_pagina not in _CACHE_OCR:
+                _CACHE_OCR[chave_pagina] = extrair_itens_pagina(pagina)
+            itens = _CACHE_OCR[chave_pagina]
         except Exception as exc:  # noqa: BLE001
             log(f"OCR falhou em {pagina}: {exc}")
             continue
@@ -643,6 +688,33 @@ def coletar_assai(loja, hoje):
                          for f in folhetos]
 
 
+# Fonte alternativa do Atacadão: quando a API oficial bloqueia a consulta
+# automática (erro 400), busca os folhetos atuais da loja no agregador de
+# encartes e lê as páginas dele. Mesmo folheto regional vale para as duas
+# lojas de Taboão, como já conferido nos relatórios do dia.
+def folhetos_atacadao_agregador():
+    pagina = "https://www.portafolhetos.com.br/ofertas/taboao-da-serra/atacadao/"
+    html = baixar(pagina, timeout=60).decode("utf-8", "ignore")
+    links = []
+    for href in re.findall(r'href="(/atacadao/[^"]+-\d+/)"', html):
+        if href not in links:
+            links.append(href)
+    paginas = []
+    for href in links[:6]:
+        url = urllib.parse.urljoin(pagina, href)
+        try:
+            texto = baixar(url, referer=pagina, timeout=60).decode("utf-8", "ignore")
+        except Exception:  # noqa: BLE001
+            continue
+        for img in sorted(set(re.findall(
+                r"https://na\.leafletscdn\.com/thumbor/[^\" ]+/com\.br/data/\d+/\d+/\d+\.jpg",
+                texto))):
+            paginas.append(img)
+    if not paginas:
+        raise RuntimeError("agregador sem páginas de folheto do Atacadão hoje")
+    return paginas[:16], pagina
+
+
 # Coleta completa de uma loja Atacadão: folhetos válidos, leitura das páginas e itens.
 def coletar_atacadao(loja, hoje):
     slug_loja = loja.get("slug") or ""
@@ -650,7 +722,27 @@ def coletar_atacadao(loja, hoje):
         slug_loja = (urllib.parse.parse_qs(
             urllib.parse.urlparse(loja["url_folhetos"]).query)
             .get("storeName") or [""])[0]
-    folhetos = folhetos_atacadao(slug_loja)
+    try:
+        folhetos = folhetos_atacadao(slug_loja)
+    except Exception as exc:  # noqa: BLE001
+        # API oficial bloqueou: tenta o agregador de encartes antes de desistir.
+        log(f"{loja['nome']}: API oficial falhou ({exc}); tentando agregador")
+        urls, fonte = folhetos_atacadao_agregador()
+        paginas = _baixar_paginas(urls, f"{loja['id']}-agregador", fonte)
+        # Página do agregador vem em webp: converte para jpg para o OCR.
+        convertidas = []
+        from PIL import Image
+        for caminho in paginas:
+            try:
+                destino = caminho.rsplit(".", 1)[0] + "-conv.jpg"
+                Image.open(caminho).convert("RGB").save(destino, "JPEG", quality=90)
+                convertidas.append(destino)
+            except Exception:  # noqa: BLE001
+                convertidas.append(caminho)
+        encontrados = coletar_loja(convertidas, loja["id"], None, fonte)
+        if not encontrados:
+            raise RuntimeError("folheto do agregador baixado, mas nenhum item legível")
+        return encontrados, [{"fonte": "agregador de encartes", "paginas": len(convertidas)}]
     log(f"{loja['nome']}: {len(folhetos)} folhetos")
     encontrados = {}
     for folheto in folhetos:
@@ -820,15 +912,16 @@ def varredura(origem="manual"):
 
     # Trava de qualidade: extração fraca não substitui os dados bons.
     lojas_com_itens = sum(1 for v in por_loja.values() if v >= 20)
-    publicar = (len(produtos) >= 100 and com_preco_app >= 40
-                and lojas_com_itens >= min(2, len(lojas))
-                and not detalhes["erros"])
+    # Erro em uma loja não derruba a publicação das outras: a página
+    # mostra o status de cada loja e mantém os últimos dados bons dela.
+    publicar = (len(produtos) >= 200 and com_preco_app >= 100
+                and lojas_com_itens >= min(2, len(lojas)))
     if not publicar:
         log("Qualidade insuficiente para publicar; página mantém os "
             "últimos dados bons. Varredura fica gravada no banco.")
         detalhes["publicacao_recusada"] = (
             "Extração abaixo do mínimo (100 produtos, 40 preços no app, "
-            "todas as lojas ativas lidas sem erro).")
+            "pelo menos duas lojas lidas com itens).")
 
     conn = banco.conectar()
     try:

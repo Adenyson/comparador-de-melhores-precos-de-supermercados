@@ -19,7 +19,7 @@ trap 'rm -rf "$BUILD"' EXIT
 "$BT/aapt2" link -o "$BUILD/base.apk" -I "$ANDROID_JAR" \
   --manifest app/src/main/AndroidManifest.xml "$BUILD/res.zip" \
   --min-sdk-version 24 --target-sdk-version 34 \
-  --version-code 1 --version-name 1.0
+  --version-code 2 --version-name 1.1
 # Compila o código Java do aplicativo.
 mkdir -p "$BUILD/classes"
 javac -source 17 -target 17 -cp "$ANDROID_JAR" -d "$BUILD/classes" \
@@ -31,7 +31,7 @@ javac -source 17 -target 17 -cp "$ANDROID_JAR" -d "$BUILD/classes" \
 cp "$BUILD/base.apk" "$BUILD/com-dex.apk"
 cd "$BUILD" && zip -q com-dex.apk classes.dex && cd - >/dev/null
 # Alinha o arquivo para o Android instalar sem reclamar.
-zipalign -f 4 "$BUILD/com-dex.apk" "$BUILD/alinhado.apk"
+"$BT/zipalign" -f 4 "$BUILD/com-dex.apk" "$BUILD/alinhado.apk"
 # Cria a chave de assinatura uma única vez; a senha vem do ambiente.
 if [ ! -f comparador.keystore ]; then
   keytool -genkeypair -keystore comparador.keystore -alias comparador \

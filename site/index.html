@@ -339,7 +339,7 @@ section{padding:22px 0 4px}
       <button class="chip" data-area="misturas">Misturas / Carnes</button>
       <button class="chip" data-area="limpeza">Limpeza</button>
       <button class="chip" data-area="mercado">Mercado</button>
-      <button class="chip" data-area="catalogo">Catálogo online</button>
+      <button class="chip" data-area="historico">Histórico</button>
     </div>
     <div class="ordenar">
       <label for="ordenar">Ordenar por</label>
@@ -378,10 +378,9 @@ section{padding:22px 0 4px}
     <div class="sec-head"><h2>Mercado</h2><p>Todo o resto dos folhetos válidos, agrupado por categoria aqui dentro. <span id="count-mercado"></span></p></div>
     <div id="mercado"></div>
   </section>
-  <section data-aba="comparar" id="sec-catalogo" data-area="catalogo">
-    <div class="sec-head"><h2>Catálogo online</h2><p>Produtos do catálogo online das lojas, direto aqui — preço de catálogo (não é preço no app do folheto), com loja e data da consulta. <span id="count-catalogo"></span></p></div>
-    <div id="catalogo-online" class="grid">Carregando catálogo online…</div>
-    <p class="note" id="catalogo-fontes"></p>
+  <section data-aba="comparar" id="sec-historico" data-area="historico">
+    <div class="sec-head"><h2>Histórico de preços</h2><p>Gráfico de linhas de cada produto com histórico: no eixo <b>Y fica o preço em R$</b> e no eixo <b>X fica o dia</b>. Uma linha por loja.</p></div>
+    <div id="historico-produtos" class="grid">Carregando histórico…</div>
     <div id="acompanhados"></div>
   </section>
   <section data-aba="lista" id="sec-lista" class="hidden">
@@ -541,6 +540,56 @@ function serieMenorDoDia(item){
   }
   return Object.entries(porDia).sort().map(([data,preco])=>({data,preco}));
 }
+
+// Gráfico de linhas de verdade: eixo Y é o preço em R$ (com valores
+// marcados), eixo X é o dia (com datas marcadas), uma linha por loja
+// ligando os pontos, com ponto visível em cada dia medido.
+function graficoLinhasHTML(item){
+  const series=Object.entries(item.historico||{})
+    .map(([lojaId,pontos])=>({lojaId,pontos:[...pontos].sort()}))
+    .filter(s=>s.pontos.length);
+  const todos=series.flatMap(s=>s.pontos);
+  if(todos.length<2) return '';
+  const dias=[...new Set(todos.map(p=>p[0]))].sort();
+  const precos=todos.map(p=>p[1]);
+  let min=Math.min(...precos), max=Math.max(...precos);
+  const folga=((max-min)||max*0.1||1)*0.15; min-=folga; max+=folga;
+  const L=320,A=180,esq=52,dir=10,topo=12,baixo=34;
+  const x=d=>dias.length===1?esq+(L-esq-dir)/2:esq+(dias.indexOf(d)/(dias.length-1))*(L-esq-dir);
+  const y=v=>topo+(1-(v-min)/(max-min))*(A-topo-baixo);
+  const cores=['#087f3f','#b3261e','#1565c0','#6a1b9a','#ef6c00','#00838f'];
+  const nomeLoja=id=>(DADOS?.lojas||[]).find(l=>l.id===id)?.nome||id;
+  const fmtData=d=>d.split('-').reverse().slice(0,2).join('/');
+  let svg=`<svg viewBox="0 0 ${L} ${A}" role="img" aria-label="Gráfico de linhas do histórico: preço em reais por dia" style="width:100%;height:auto;display:block">`;
+  // Linhas de grade e valores do eixo Y (preço em R$).
+  for(let i=0;i<=3;i++){
+    const v=min+(max-min)*i/3, yy=y(v);
+    svg+=`<line x1="${esq}" y1="${yy}" x2="${L-dir}" y2="${yy}" stroke="#ddd" stroke-width="1"/>`
+      +`<text x="${esq-4}" y="${yy+4}" text-anchor="end" font-size="11" fill="#444">${fmt(v)}</text>`;
+  }
+  // Eixos com nome: Y preço, X dia.
+  svg+=`<line x1="${esq}" y1="${topo}" x2="${esq}" y2="${A-baixo}" stroke="#888"/>`
+    +`<line x1="${esq}" y1="${A-baixo}" x2="${L-dir}" y2="${A-baixo}" stroke="#888"/>`
+    +`<text x="12" y="${A/2}" font-size="11" fill="#444" transform="rotate(-90 12 ${A/2})" text-anchor="middle">Preço (R$)</text>`
+    +`<text x="${(esq+L-dir)/2}" y="${A-2}" font-size="11" fill="#444" text-anchor="middle">Dia</text>`;
+  // Datas do eixo X (no máximo 5 marcas para caber no celular).
+  const passo=Math.max(1,Math.ceil(dias.length/5));
+  dias.forEach((d,i)=>{
+    if(i%passo!==0 && i!==dias.length-1) return;
+    svg+=`<text x="${x(d)}" y="${A-baixo+16}" font-size="11" fill="#444" text-anchor="${i===dias.length-1?'end':'start'}">${fmtData(d)}</text>`;
+  });
+  // Uma linha por loja, ligando os pontos dos dias medidos.
+  series.forEach((s,i)=>{
+    const cor=cores[i%cores.length];
+    const pts=s.pontos.map(([d,v])=>`${x(d).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+    if(s.pontos.length>1) svg+=`<polyline points="${pts}" fill="none" stroke="${cor}" stroke-width="2.5"/>`;
+    svg+=s.pontos.map(([d,v])=>`<circle cx="${x(d)}" cy="${y(v)}" r="4" fill="${cor}"><title>${esc(nomeLoja(s.lojaId))} · ${fmtData(d)} · ${fmt(v)}</title></circle>`).join('');
+  });
+  svg+='</svg>';
+  const legenda=series.map((s,i)=>`<span style="color:${cores[i%cores.length]}">●</span> ${esc(nomeLoja(s.lojaId))}`).join(' &nbsp; ');
+  return `<div class="grafico-historico">${svg}<div class="legenda">${legenda}</div></div>`;
+}
+
 // Mini resumo abaixo do preço: gráfico de linha do histórico e veredito barato, normal ou caro.
 function resumoHTML(item){
   const serie=serieMenorDoDia(item);
@@ -560,19 +609,9 @@ function resumoHTML(item){
     else if(atual<=mediana*1.05){ classe='normal'; texto=`Preço normal: perto do que costuma custar (${variacao}%).`; }
     else { classe='caro'; texto=`Caro: ${variacao}% acima do que costuma custar.`; }
   }
-  let grafico='';
-  if(serie.length>=2){
-    const precos=serie.map(p=>p.preco);
-    const min=Math.min(...precos), max=Math.max(...precos), faixa=(max-min)||1;
-    const pontos=serie.map((p,i)=>{
-      const x=(i/(serie.length-1)*96+2).toFixed(1);
-      const y=(38-(p.preco-min)/faixa*32).toFixed(1);
-      return `${x},${y}`;
-    }).join(' ');
-    grafico=`<svg viewBox="0 0 100 44" preserveAspectRatio="none" role="img" aria-label="Gráfico do histórico de preço"><polyline points="${pontos}" fill="none" stroke="var(--green)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
-  }
+  const grafico=graficoLinhasHTML(item);
   const fmtData=d=>d.split('-').reverse().slice(0,2).join('/');
-  return `<div class="resumo"><div class="veredito ${classe}">${texto}</div>${grafico}<div class="legenda">Menor preço no app por dia · ${fmtData(serie[0].data)} a ${fmtData(serie[serie.length-1].data)} · hoje ${fmt(atual)}</div></div>`;
+  return `<div class="resumo"><div class="veredito ${classe}">${texto}</div>${grafico}<div class="legenda">Preço no app por dia · ${fmtData(serie[0].data)} a ${fmtData(serie[serie.length-1].data)} · último ${fmt(atual)}</div></div>`;
 }
 
 /* Agrupamento de equivalentes: mesmo tipo e mesma quantidade, mudando só a marca. */
@@ -625,7 +664,7 @@ function analisarItem(item){
   }
   let resto=nome.slice(tipo.length).trim();
   resto=resto.replace(/(\d+\s*x\s*)?\d+(?:[.,]\d+)?\s*(kg|g|ml|l|un|rolos?)\b/gi,'').trim();
-  resto=resto.replace(/\b(tipos|galão|vidro)\b/gi,'').replace(/\s+/g,' ').trim();
+  resto=resto.replace(/\b(tipos|tipo\s*1|agulhinha|seleções|fronteira oeste|galão|vidro)\b/gi,'').replace(/\s+/g,' ').trim();
   const marca=resto||nome;
   const tipoTitulo=tipo.charAt(0).toUpperCase()+tipo.slice(1);
   return {tipo:tipoTitulo,marca,qtd,qtdLabel,qtdKg,qtdLitro,
@@ -639,7 +678,7 @@ function ofertasDoItem(item,analise){
     let porKg=p.por_kg||null, porLitro=p.por_litro||null;
     if(!porKg && analise?.qtdKg) porKg=p.preco/analise.qtdKg;
     if(!porLitro && analise?.qtdLitro) porLitro=p.preco/analise.qtdLitro;
-    return {loja,preco:p.preco,unidade:p.unidade||'',porKg,porLitro,marca:analise?analise.marca:item.nome,item};
+    return {loja,preco:p.preco,unidade:p.unidade||'',porKg,porLitro,marca:analise?analise.marca:item.nome,item,fonte:p.fonte||item.fonte||'folheto · preço no app'};
   }).filter(Boolean);
 }
 // Monta o cartão agrupado destacando qual marca e em qual mercado está mais barato.
@@ -669,7 +708,7 @@ function grupoCardHTML(grupo){
     const precosLinha=ofs.length?'<div class="prices">'+ofs.map(o=>{
       const best=melhor && o.preco===melhor.preco && o.item===melhor.item;
       const extra=o.porKg?fmt(o.porKg)+'/kg':(o.porLitro?fmt(o.porLitro)+'/L':'no app · '+o.unidade);
-      return `<div class="price${best?' best':''}"><div class="store">${esc(o.loja.nome)}${best?'<span class="badge">mais barato</span>':''}<small>${esc(o.loja.endereco||'')}</small></div><div class="value">${fmt(o.preco)}<small>${esc(extra)}</small></div></div>`;
+      return `<div class="price${best?' best':''}"><div class="store">${esc(o.loja.nome)}${best?'<span class="badge">mais barato</span>':''}<small>${esc(o.fonte)} · ${esc(o.loja.endereco||'')}</small></div><div class="value">${fmt(o.preco)}<small>${esc(extra)}</small></div></div>`;
     }).join('')+'</div>':'<p class="note">Sem preço no app nas lojas da comparação.</p>';
     return `<div class="marca-linha${ehMelhor?' melhor':''}">
       <div class="marca-nome-item">${esc(analise.marca)}${ehMelhor?' <span class="badge">marca mais barata</span>':''}</div>
@@ -768,6 +807,14 @@ function render(){
     ? mcats.map(c=>{const lista=mercado.filter(p=>(p.categoria||'Outros')===c);const html=agruparHTML(lista,termo);return html?`<h3 class="cat">${c} (${lista.length})</h3><div class="grid">${html}</div>`:'';}).join('')
     : '<div class="empty">Ainda sem produtos de mercado nesta varredura dos folhetos. Assim que a próxima conferência completa rodar, eles aparecem aqui por categoria.</div>';
 
+  // Área de histórico: produtos com 2+ dias medidos, gráfico visível
+  // direto no cartão, sem precisar clicar em nada.
+  const hist=(DADOS.historico_produtos||[]).filter(ok);
+  const caixaHist=document.getElementById('historico-produtos');
+  if(caixaHist) caixaHist.innerHTML = hist.length
+    ? hist.map(item=>`<article class="card" data-nome="${esc(item.nome.toLowerCase())}"><div class="body"><h3 class="name">${esc(item.nome)}</h3>${resumoHTML(item)}</div></article>`).join('')
+    : '<div class="empty">Ainda sem histórico de dois dias ou mais. Ele aparece aqui conforme as varreduras diárias forem guardando os preços.</div>';
+
   const totM=(DADOS.produtos||[]).filter(p=>p.area==='misturas').length;
   const totMerc=(DADOS.produtos||[]).filter(p=>p.area==='mercado').length;
   document.getElementById('count-misturas').textContent=totM?`(${totM} itens)`:'';
@@ -787,6 +834,7 @@ async function carregarDados(){
   document.getElementById('atualizado').textContent='Dados de '+DADOS.atualizado_em;
   document.getElementById('nota').textContent=DADOS.nota||'';
   render();
+  carregarCatalogo();  // catálogo entra junto, depois dos dados do folheto
 }
 // Botão que dispara a varredura de verdade no servidor e acompanha até terminar.
 async function forcarAtualizacao(){
@@ -859,7 +907,7 @@ document.getElementById('busca').addEventListener('input',()=>{
   box.classList.toggle('hidden',termo.length<3);
   if(termo.length>=3) document.getElementById('procurar-online').textContent='Procurar "'+termo+'" nas lojas online';
   clearTimeout(catalogoTimer);
-  catalogoTimer=setTimeout(()=>carregarCatalogo(termo),600);
+  
 });
 // Interruptores: o usuário escolhe mostrar mercados físicos e/ou online.
 // Aplica a escolha de mostrar ou não mercados físicos e lojas online.
@@ -868,10 +916,14 @@ function aplicarInterruptores(){
   const online=document.getElementById('mostrar-online').checked;
   localStorage.setItem('mostrar-fisicos',fisicos?'1':'0');
   localStorage.setItem('mostrar-online',online?'1':'0');
-  for(const id of ['sec-misturas','sec-limpeza','sec-mercado'])
-    document.getElementById(id).style.display=fisicos?'':'none';
-  for(const id of ['sec-catalogo'])
-    document.getElementById(id).style.display=online?'':'none';
+  // Sem aba separada: catálogo online aparece junto com o folheto;
+  // o interruptor só esconde/mostra as ofertas de catálogo na comparação.
+  window.MOSTRAR_ONLINE=online;
+  for(const id of ['sec-misturas','sec-limpeza','sec-mercado','sec-historico']){
+    const sec=document.getElementById(id);
+    if(sec) sec.style.display=fisicos?'':'none';
+  }
+  if(window.DADOS) render();
 }
 for(const id of ['mostrar-fisicos','mostrar-online']){
   const salvo=localStorage.getItem(id);
@@ -1003,23 +1055,29 @@ document.getElementById('lista-lojas').addEventListener('click',async e=>{
   }catch(err){ status.textContent='Não deu certo: '+err.message; }
 });
 carregarLojas();
-// Busca o catálogo online e mostra direto no app, com a busca digitada quando houver.
+// Catálogo online entra JUNTO com os folhetos, na mesma comparação e nas
+// mesmas áreas — sem aba separada. Cada oferta diz a fonte: folheto
+// (preço no app) ou catálogo online. Assim o arroz 5kg do catálogo agrupa
+// com o do folheto, separado por marca dentro do grupo.
+let CATALOGO_MESCLADO=false;
 async function carregarCatalogo(termo=''){
-  const caixa=document.getElementById('catalogo-online');
-  caixa.innerHTML='Carregando catálogo online…';
   try{
     const resp=await (await fetch('catalogo-online'+(termo?'?q='+encodeURIComponent(termo):''),{cache:'no-store'})).json();
-    const itens=resp.itens||[];
-    document.getElementById('count-catalogo').textContent=itens.length?`(${itens.length} produtos)`:'';
-    caixa.innerHTML=itens.map(i=>`<article class="card"><div class="body">
-      <h3 class="name">${esc(i.nome)}</h3>
-      <div class="tags"><span class="tag">catálogo online</span></div>
-      <div class="prices"><div class="price best"><div class="store">${esc(i.fonte)}<small>${esc(i.tipo_preco)} · ${esc(i.frete)} · consultado em ${resp.data.split('-').reverse().join('/')}</small></div><div class="value">${fmt(i.preco)}</div></div></div>
-      <p class="note"><a href="${esc(i.link)}" target="_blank" rel="noopener">Ver no site da loja</a></p>
-    </div></article>`).join('') || '<p class="note">Nenhum produto no catálogo online para essa busca.</p>';
-    document.getElementById('catalogo-fontes').textContent=
-      Object.entries(resp.fontes||{}).map(([f,s])=>`${f}: ${s}`).join(' · ');
-  }catch(e){ caixa.innerHTML='<p class="note">Não consegui carregar o catálogo online agora.</p>'; }
+    if(!DADOS || CATALOGO_MESCLADO) return;
+    CATALOGO_MESCLADO=true;
+    const areaDe=nome=>/frango|carne|linguiça|cox|sassami|picanha|fraldinha|costela|acém|contra/i.test(nome)?'misturas':'mercado';
+    for(const i of (resp.itens||[])){
+      if(/linguiça/i.test(i.nome) && !/aurora/i.test(i.nome)) continue; // linguiça só Aurora
+      DADOS.produtos.push({
+        nome:i.nome, area:areaDe(i.nome),
+        categoria:areaDe(i.nome)==='misturas'?'Frango':'Mercearia',
+        fonte:'catálogo online',
+        nota:'Catálogo online · '+i.tipo_preco+' · '+i.frete,
+        precos:{atacadao_regis:{preco:i.preco,unidade:'catálogo online',fonte:'catálogo online'}},
+      });
+    }
+    render();
+  }catch(e){ /* catálogo fora do ar não quebra a comparação dos folhetos */ }
 }
 carregarCatalogo();
 document.getElementById('filtros').addEventListener('click',e=>{
