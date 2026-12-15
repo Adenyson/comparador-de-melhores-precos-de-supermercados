@@ -1,0 +1,860 @@
+#!/usr/bin/env python3
+"""Varredura completa dos folhetos das 3 lojas do comparador de preços.
+
+Baixa os folhetos válidos do dia (Assaí Taboão Centro e os dois Atacadão de
+Taboão da Serra), extrai produtos e preços NO APP via OCR das páginas,
+classifica em Misturas/Carnes, Limpeza (referências fixas) e Mercado,
+grava tudo no PostgreSQL (histórico dia após dia) e regenera o
+site/dados.json a partir do banco.
+
+Regras que nunca mudam:
+- Só preço no app conta. Item no folheto sem preço no app entra como
+  "sem preço no app"; preço normal/cartão nunca vira preço dele.
+- Linguiça: somente toscana Aurora. Outra marca é descartada.
+- Limpeza: referências fixas (Omo líquido Lavagem Perfeita 5L, água
+  sanitária 5L, Pinho Sol limão/lavanda 3L ou 1,75L pelo menor R$/L),
+  sem substituição quando ausentes.
+- Nada é inventado: item incerto fica fora. Se a extração vier fraca,
+  a varredura é gravada no banco mas NÃO é publicada — a página mantém
+  os últimos dados bons.
+
+Uso:
+    python3 varredura.py              # varredura completa
+    python3 varredura.py --migrar     # importa o site/dados.json atual
+    python3 varredura.py --imagens    # completa imagens faltantes
+"""
+import argparse
+import csv
+import datetime
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+import urllib.parse
+import urllib.request
+from http.cookiejar import CookieJar
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+SITE = os.path.join(BASE, "site")
+IMG_DIR = os.path.join(SITE, "img")
+LOG_DIR = os.path.join(BASE, "logs")
+FOLHETOS_DIR = os.path.join(BASE, "folhetos")
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+
+ASSAI_PAGINA = "https://www.assai.com.br/ofertas/sao-paulo/assai-taboao-centro"
+ASSAI_JSON = "https://www.assai.com.br/sites/default/files/static/ofertas_assai.json"
+ASSAI_NID = 20604  # Assaí Taboão Centro no cadastro de ofertas do Assaí
+ATACADAO_LOJAS = {
+    "atacadao_tesouro": "taboao-da-serra-dois",
+    "atacadao_regis": "taboao-da-serra",
+}
+VTEX_BUSCA = "https://new.atacadao.com.br/api/catalog_system/pub/products/search"
+
+REFERENCIAS_LIMPEZA = [
+    ("Omo líquido Lavagem Perfeita 5L", "img/omo-5l.jpg"),
+    ("Água sanitária 5L", None),
+    ("Pinho Sol limão ou lavanda 3L ou 1,75L", "img/pinho-sol.jpg"),
+]
+
+sys.path.insert(0, BASE)
+import banco  # noqa: E402
+
+
+def log(msg):
+    os.makedirs(LOG_DIR, exist_ok=True)
+    linha = f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
+    print(linha, flush=True)
+    with open(os.path.join(LOG_DIR, "varredura.log"), "a", encoding="utf-8") as f:
+        f.write(linha + "\n")
+
+
+def normalizar(texto):
+    texto = unicodedata.normalize("NFKD", texto or "")
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", " ", texto.lower()).strip()
+
+
+def baixar(url, referer=None, opener=None, timeout=60):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA,
+        "Accept": "*/*",
+        **({"Referer": referer} if referer else {}),
+    })
+    abrir = opener.open if opener else urllib.request.urlopen
+    with abrir(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+# ---------------------------------------------------------------- Assaí
+def folhetos_assai(hoje, nid=ASSAI_NID, pagina=ASSAI_PAGINA):
+    """Folhetos válidos hoje para o Assaí Taboão Centro, com páginas."""
+    jar = CookieJar()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar))
+    baixar(pagina, opener=opener)  # cookies do Incapsula
+    bruto = baixar(ASSAI_JSON + f"?{hoje:%Y%m%d%H%M}-1",
+                   referer=pagina, opener=opener)
+    dados = json.loads(bruto)
+    if not nid:
+        caminho = urllib.parse.urlparse(pagina).path
+        for loja in dados.get("lojas", []):
+            if loja.get("url") == caminho:
+                nid = loja.get("nid")
+                break
+        if not nid:
+            raise RuntimeError(f"loja Assaí não encontrada para {pagina}")
+    folhetos = []
+    for oferta in dados.get("ofertas", []):
+        if not any(l.get("nid") == nid for l in oferta.get("lojas", [])):
+            continue
+        inicio = datetime.datetime.strptime(oferta["start_date"], "%d/%m/%Y").date()
+        fim = datetime.datetime.strptime(oferta["end_date"], "%d/%m/%Y").date()
+        if inicio <= hoje <= fim:
+            folhetos.append({
+                "id": oferta["id"], "inicio": inicio, "fim": fim,
+                "paginas": [img["url"] for img in oferta.get("images", [])],
+            })
+    return folhetos
+
+
+# -------------------------------------------------------------- Atacadão
+def folhetos_atacadao(slug):
+    """Tenta a API GraphQL da loja (OurStoreQuery). Retorna lista de
+    folhetos com documentUrl, ou levanta exceção com o motivo."""
+    query = ("query OurStoreQuery($storeName: String!) { ourStore(storeName: "
+             "$storeName) { status store { name street number flyers { name "
+             "thumbnailUrl documentUrl priority startsAt endsAt } } } }")
+    variaveis = json.dumps({"storeName": slug})
+    tentativas = [
+        ("GET", "https://new.atacadao.com.br/api/graphql?" + urllib.parse.urlencode(
+            {"operationName": "OurStoreQuery", "variables": variaveis})),
+        ("GET", "https://new.atacadao.com.br/api/graphql?" + urllib.parse.urlencode(
+            {"operationName": "OurStoreQuery", "variables": variaveis,
+             "query": query})),
+    ]
+    erros = []
+    for metodo, url in tentativas:
+        try:
+            bruto = baixar(url, referer=f"https://new.atacadao.com.br/loja?storeName={slug}")
+            dados = json.loads(bruto)
+            loja = dados["data"]["ourStore"]["store"]
+            log(f"Atacadão {slug}: loja '{loja.get('name')}' "
+                f"{loja.get('street')}, {loja.get('number')}")
+            return loja.get("flyers") or []
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"{metodo} {url.split('?')[0]}: {exc}")
+    raise RuntimeError("GraphQL do Atacadão não respondeu (" + "; ".join(erros) + ")")
+
+
+def paginas_pdf(pdf_bytes, prefixo):
+    os.makedirs(FOLHETOS_DIR, exist_ok=True)
+    pdf_path = os.path.join(FOLHETOS_DIR, prefixo + ".pdf")
+    with open(pdf_path, "wb") as f:
+        f.write(pdf_bytes)
+    subprocess.run(["pdftoppm", "-jpeg", "-r", "150", pdf_path,
+                    os.path.join(FOLHETOS_DIR, prefixo)],
+                   check=True, capture_output=True, timeout=300)
+    return sorted(os.path.join(FOLHETOS_DIR, a) for a in os.listdir(FOLHETOS_DIR)
+                  if a.startswith(prefixo + "-") and a.endswith(".jpg"))
+
+
+# ------------------------------------------------------------------ OCR
+PRECO_RE = re.compile(r"^R?\$?\s*(\d{1,3})[.,](\d{2})$")
+IGNORAR_NOME = {
+    "cada", "quilo", "kg", "pacote", "caixeta", "garrafa", "unidade", "un",
+    "app", "meu", "assai", "atacadao", "preco", "precos", "validos", "valido",
+    "oferta", "ofertas", "por", "de", "no", "na", "com", "sem", "tipos",
+    "maximo", "limite", "cliente", "compra", "ativada", "cartao",
+}
+
+
+def ocr_palavras(imagem_path):
+    """OCR com coordenadas. Retorna lista de palavras com caixa.
+
+    Pré-processamento essencial: os preços do folheto são dígitos grandes
+    vermelhos que o Tesseract quase não lê na imagem crua. A máscara
+    mantém só texto escuro ou vermelho forte, em preto sobre branco,
+    ampliado 3x e dilatado — foi o que fez os preços aparecerem.
+    """
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    imagem = Image.open(imagem_path).convert("RGB")
+    escala = 3
+    grande = imagem.resize((imagem.width * escala, imagem.height * escala),
+                           Image.LANCZOS)
+    a = np.asarray(grande).astype(int)
+    mascara = (a.max(axis=2) < 110) | (
+        (a[:, :, 0] > 150) & (a[:, :, 0] - a[:, :, 1] > 60)
+        & (a[:, :, 0] - a[:, :, 2] > 60))
+    preparada = Image.fromarray(
+        np.where(mascara, 0, 255).astype("uint8")).filter(ImageFilter.MinFilter(3))
+    tmp = imagem_path + ".ocr.png"
+    preparada.save(tmp)
+    try:
+        saida = subprocess.run(
+            ["tesseract", tmp, "stdout", "--psm", "11", "-l", "por", "tsv"],
+            capture_output=True, text=True, timeout=300, check=True).stdout
+    finally:
+        os.unlink(tmp)
+    palavras = []
+    linhas = saida.splitlines()
+    if not linhas:
+        return palavras, imagem.size
+    cabecalho = linhas[0].split("\t")
+    idx = {nome: i for i, nome in enumerate(cabecalho)}
+    for linha in linhas[1:]:
+        partes = linha.split("\t")
+        if len(partes) < len(cabecalho):
+            continue
+        texto = partes[idx["text"]].strip()
+        try:
+            conf = float(partes[idx["conf"]])
+            x, y = int(partes[idx["left"]]) // escala, int(partes[idx["top"]]) // escala
+            w, h = int(partes[idx["width"]]) // escala, int(partes[idx["height"]]) // escala
+        except ValueError:
+            continue
+        if texto and conf >= 35:
+            palavras.append({"texto": texto, "x": x, "y": y, "w": w, "h": h,
+                             "cx": x + w // 2, "cy": y + h // 2, "conf": conf})
+    return palavras, imagem.size
+
+
+def marcadores_app_imagem_original(imagem_path):
+    """A caixa "NO APP" é texto branco sobre roxo e some na máscara de
+    preços. Uma segunda passada de OCR na imagem original acha o APP."""
+    from PIL import Image
+
+    imagem = Image.open(imagem_path).convert("RGB")
+    escala = 3
+    grande = imagem.resize((imagem.width * escala, imagem.height * escala),
+                           Image.LANCZOS)
+    tmp = imagem_path + ".app.png"
+    grande.save(tmp)
+    marcadores = []
+    try:
+        saida = subprocess.run(
+            ["tesseract", tmp, "stdout", "--psm", "11", "-l", "por", "tsv"],
+            capture_output=True, text=True, timeout=300, check=True).stdout
+    except Exception:  # noqa: BLE001
+        return marcadores
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    linhas = saida.splitlines()
+    if not linhas:
+        return marcadores
+    cabecalho = linhas[0].split("\t")
+    idx = {nome: i for i, nome in enumerate(cabecalho)}
+    for linha in linhas[1:]:
+        partes = linha.split("\t")
+        if len(partes) < len(cabecalho):
+            continue
+        if normalizar(partes[idx["text"]]) in ("app", "aplicativo"):
+            try:
+                x = int(partes[idx["left"]]) // escala
+                y = int(partes[idx["top"]]) // escala
+                w = int(partes[idx["width"]]) // escala
+                hgt = int(partes[idx["height"]]) // escala
+            except ValueError:
+                continue
+            marcadores.append({"cx": x + w // 2, "cy": y + hgt // 2})
+    return marcadores
+
+
+def extrair_itens_pagina(imagem_path):
+    """Extrai itens (nome, preço, é_preço_no_app, unidade, caixa) de uma
+    página de folheto. Conservador: sem nome legível, item fica fora."""
+    palavras, (largura, altura) = ocr_palavras(imagem_path)
+    precos = []
+    for p in palavras:
+        limpo = re.sub(r"[^0-9.,]", "", p["texto"])
+        m = PRECO_RE.match(limpo)
+        if m:
+            valor = int(m.group(1)) + int(m.group(2)) / 100
+            if 0.3 <= valor <= 999:
+                precos.append({**p, "valor": valor})
+    marcadores_app = [p for p in palavras
+                      if normalizar(p["texto"]) in ("app", "aplicativo")]
+    marcadores_app += marcadores_app_imagem_original(imagem_path)
+    itens = []
+    for preco in precos:
+        # Nome: palavras acima do preço, na mesma coluna, até a linha do
+        # preço anterior. Folheto é grade: coluna ~ largura/6.
+        faixa_x = max(90, largura // 7)
+        candidatas = [
+            p for p in palavras
+            if abs(p["cx"] - preco["cx"]) <= faixa_x
+            and preco["y"] - 190 <= p["cy"] < preco["y"] - 4
+            and not PRECO_RE.match(re.sub(r"[^0-9.,]", "", p["texto"]))
+            and normalizar(p["texto"]) not in IGNORAR_NOME
+            and sum(c.isalpha() for c in p["texto"]) >= 2
+        ]
+        if not candidatas:
+            continue
+        # Só o bloco mais próximo do preço (linhas consecutivas).
+        candidatas.sort(key=lambda p: p["cy"])
+        bloco = [candidatas[-1]]
+        for p in reversed(candidatas[:-1]):
+            if bloco[0]["cy"] - p["cy"] <= 34:
+                bloco.insert(0, p)
+            else:
+                break
+        linhas = {}
+        for p in bloco:
+            linhas.setdefault(round(p["cy"] / 16), []).append(p)
+        nome = " ".join(
+            " ".join(p["texto"] for p in sorted(linhas[k], key=lambda q: q["x"]))
+            for k in sorted(linhas))
+        nome = re.sub(r"\s+", " ", nome).strip(" -|·")
+        if len(normalizar(nome)) < 8:
+            continue
+        eh_app = any(abs(m["cx"] - preco["cx"]) <= 80
+                     and -10 <= m["cy"] - preco["cy"] <= 60
+                     for m in marcadores_app)
+        perto = [normalizar(p["texto"]) for p in palavras
+                 if abs(p["cx"] - preco["cx"]) <= faixa_x
+                 and abs(p["cy"] - preco["cy"]) <= 70]
+        unidade = "kg" if ("quilo" in perto or "kg" in perto) else "un"
+        itens.append({
+            "nome_bruto": nome, "valor": preco["valor"], "eh_app": eh_app,
+            "unidade": unidade,
+            "caixa": (max(0, preco["cx"] - faixa_x),
+                      max(0, min(p["y"] for p in bloco) - 230),
+                      min(largura, preco["cx"] + faixa_x),
+                      min(altura, preco["y"] + preco["h"] + 16)),
+        })
+    # Mesmo nome na página: fica o preço no app; senão o menor normal.
+    por_nome = {}
+    for item in itens:
+        chave = normalizar(item["nome_bruto"])
+        atual = por_nome.get(chave)
+        if atual is None or (item["eh_app"] and not atual["eh_app"]):
+            por_nome[chave] = item
+    return list(por_nome.values())
+
+
+# --------------------------------------------------------- classificação
+BOI = ("acem", "paleta", "coxao", "contrafilé", "contrafile", "picanha",
+       "fraldinha", "costela", "patinho", "lagarto", "maminha", "alcatra",
+       "carne moida", "jerked", "hamburguer bovino", "cupim", "musculo")
+FRANGO = ("frango", "coxa", "sobrecoxa", "sassami", "peito de frango",
+          "file de peito", "coxinha da asa", "ave temperada", "peru")
+
+
+def classificar(nome):
+    n = normalizar(nome)
+    if "linguica" in n:
+        return ("misturas", "Linguiça Aurora") if "aurora" in n else (None, None)
+    if any(t in n for t in BOI):
+        return "misturas", "Boi"
+    if any(t in n for t in FRANGO):
+        return "misturas", "Frango"
+    categorias = [
+        ("Bebidas", ("cerveja", "vinho", "espumante", "sidra", "refrigerante",
+                     "suco", "energetico", "whisky", "vodka", "cachaca", "agua mineral")),
+        ("Higiene", ("shampoo", "sabonete", "creme dental", "desodorante",
+                     "papel higienico", "fralda", "absorvente", "condicionador")),
+        ("Limpeza", ("detergente", "sabao", "amaciante", "desinfetante",
+                     "agua sanitaria", "lava roupas", "multiuso", "esponja")),
+        ("Hortifruti", ("banana", "maca", "laranja", "tomate", "cebola",
+                        "batata", "cenoura", "alface", "uva", "cereja", "melao")),
+        ("Frios", ("queijo", "presunto", "mussarela", "requeijao", "manteiga",
+                   "margarina", "iogurte", "leite fermentado")),
+        ("Congelados", ("congelado", "congelada", "sorvete", "pizza", "lasanha",
+                        "nuggets", "batata frita")),
+        ("Bazar", ("panela", "pneu", "copo", "prato", "toalha", "lencol",
+                   "ventilador", "liquidificador")),
+    ]
+    for categoria, termos in categorias:
+        if any(t in n for t in termos):
+            return "mercado", categoria
+    return "mercado", "Mercearia"
+
+
+def titulo(nome_bruto):
+    palavras = []
+    for palavra in nome_bruto.split():
+        if re.fullmatch(r"\d+(g|kg|ml|l|un)", palavra.lower()):
+            palavras.append(palavra.lower())
+        elif len(palavra) <= 2:
+            palavras.append(palavra.lower())
+        else:
+            palavras.append(palavra.capitalize())
+    return " ".join(palavras)
+
+
+# --------------------------------------------------------------- imagens
+def slug(nome):
+    return re.sub(r"[^a-z0-9]+", "-", normalizar(nome)).strip("-")[:70]
+
+
+def salvar_imagem(conteudo, nome):
+    from PIL import Image
+
+    imagem = Image.open(io.BytesIO(conteudo)).convert("RGB")
+    if imagem.width < 120 or imagem.height < 120:
+        return None
+    imagem.thumbnail((800, 800), Image.LANCZOS)
+    os.makedirs(os.path.join(IMG_DIR, "produtos"), exist_ok=True)
+    arquivo = f"img/produtos/{slug(nome)}.jpg"
+    imagem.save(os.path.join(SITE, arquivo), "JPEG", quality=88)
+    return arquivo
+
+
+def imagem_catalogo_atacadao(nome):
+    """Imagem oficial do produto no catálogo do Atacadão, só com
+    correspondência forte de nome/tamanho. Nunca usa preço da API."""
+    termos = " ".join(normalizar(nome).split()[:6])
+    url = VTEX_BUSCA + "?" + urllib.parse.urlencode(
+        {"ft": termos, "_from": 0, "_to": 4})
+    try:
+        resultados = json.loads(baixar(url, timeout=30))
+    except Exception:  # noqa: BLE001
+        return None
+    tokens_nome = set(normalizar(nome).split())
+    tamanhos = {t for t in tokens_nome if re.fullmatch(r"\d+(g|kg|ml|l)", t)}
+    melhor, melhor_pontos = None, 0
+    for produto in resultados:
+        tokens_prod = set(normalizar(produto.get("productName", "")).split())
+        if tamanhos and not tamanhos & tokens_prod:
+            continue
+        pontos = len(tokens_nome & tokens_prod) / max(1, len(tokens_nome))
+        if pontos > melhor_pontos:
+            melhor, melhor_pontos = produto, pontos
+    if not melhor or melhor_pontos < 0.6:
+        return None
+    if "linguica" in normalizar(nome) and "aurora" not in normalizar(
+            melhor.get("productName", "")):
+        return None
+    for item in melhor.get("items", []):
+        for imagem in item.get("images", []):
+            if imagem.get("imageUrl"):
+                try:
+                    return salvar_imagem(baixar(imagem["imageUrl"], timeout=30), nome)
+                except Exception:  # noqa: BLE001
+                    return None
+    return None
+
+
+def recorte_folheto(pagina_path, caixa, nome):
+    from PIL import Image
+
+    imagem = Image.open(pagina_path).convert("RGB")
+    recorte = imagem.crop(caixa)
+    if recorte.width < 120 or recorte.height < 120:
+        return None
+    recorte.thumbnail((800, 800), Image.LANCZOS)
+    os.makedirs(os.path.join(IMG_DIR, "produtos"), exist_ok=True)
+    arquivo = f"img/produtos/{slug(nome)}.jpg"
+    recorte.save(os.path.join(SITE, arquivo), "JPEG", quality=88)
+    return arquivo
+
+
+# -------------------------------------------------------------- varredura
+def coletar_loja(paginas, loja_id, validade_texto, fonte_url):
+    """paginas: lista de caminhos de imagem. Retorna dict nome_norm->item."""
+    encontrados = {}
+    for pagina in paginas:
+        try:
+            itens = extrair_itens_pagina(pagina)
+        except Exception as exc:  # noqa: BLE001
+            log(f"OCR falhou em {pagina}: {exc}")
+            continue
+        log(f"{loja_id}: {os.path.basename(pagina)} -> {len(itens)} itens")
+        for item in itens:
+            nome = titulo(item["nome_bruto"])
+            area, categoria = classificar(nome)
+            if area is None:
+                continue  # linguiça de outra marca nunca entra
+            chave = normalizar(nome)
+            preco = ({"preco": item["valor"], "unidade": item["unidade"]}
+                     if item["eh_app"] else {"sem_preco_app": True})
+            atual = encontrados.get(chave)
+            if atual and "preco" in atual["precos"].get(loja_id, {}):
+                continue
+            encontrados[chave] = {
+                "nome": nome, "area": area, "categoria": categoria,
+                "validade": validade_texto, "fonte_url": fonte_url,
+                "precos": {loja_id: preco},
+                "_pagina": pagina, "_caixa": item["caixa"],
+            }
+    return encontrados
+
+
+def referencias_limpeza(produtos):
+    """Marca as referências fixas a partir do que foi achado; ausente fica
+    como 'não está nos folhetos de hoje', sem substituição."""
+    resultado = []
+    for nome_ref, imagem in REFERENCIAS_LIMPEZA:
+        achado = None
+        for item in produtos:
+            n = normalizar(item["nome"])
+            if nome_ref.startswith("Omo") and "omo" in n and "5l" in n \
+                    and "lavagem perfeita" in n:
+                achado = item
+            elif nome_ref.startswith("Água") and "agua sanitaria" in n and "5l" in n:
+                achado = item
+            elif nome_ref.startswith("Pinho") and "pinho sol" in n and \
+                    ("3l" in n or "1 75l" in n or "175l" in n):
+                achado = item
+        if achado:
+            achado["area"] = "limpeza"
+            achado["categoria"] = None
+            achado["nome"] = nome_ref
+            if imagem and not achado.get("imagem"):
+                achado["imagem"] = imagem
+            resultado.append(achado)
+        else:
+            item = {"nome": nome_ref, "area": "limpeza", "categoria": None,
+                    "status": "não está nos folhetos de hoje",
+                    "precos": {}}
+            if imagem:
+                item["imagem"] = imagem
+            if nome_ref.startswith("Pinho"):
+                item["nota"] = "Sempre pelo mais barato por litro."
+            resultado.append(item)
+    return resultado
+
+
+def exportar_csv(conn):
+    caminho = os.path.join(SITE, "historico.csv")
+    with conn.cursor() as cur:
+        cur.execute("SELECT data, produto, area, categoria, loja, preco_app, "
+                    "sem_preco_app, unidade, validade_inicio, validade_fim "
+                    "FROM vw_historico_precos ORDER BY data, produto, loja")
+        linhas = cur.fetchall()
+    with open(caminho, "w", newline="", encoding="utf-8") as f:
+        escritor = csv.writer(f, delimiter=";")
+        escritor.writerow(["data", "produto", "area", "categoria", "loja",
+                           "preco_app", "sem_preco_app", "unidade",
+                           "validade_inicio", "validade_fim"])
+        escritor.writerows(linhas)
+    return len(linhas)
+
+
+def regenerar_dados_json(conn):
+    dados = banco.dados_publicados(conn)
+    if not dados:
+        return None
+    destino = os.path.join(SITE, "dados.json")
+    if os.path.exists(destino):
+        backup_dir = os.path.join(BASE, "backup-antes")
+        os.makedirs(backup_dir, exist_ok=True)
+        shutil.copy2(destino, os.path.join(
+            backup_dir, f"dados-{datetime.datetime.now():%Y%m%d-%H%M%S}.json"))
+    tmp = destino + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(dados, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, destino)
+    return dados
+
+
+
+def lojas_ativas():
+    conn = banco.conectar()
+    try:
+        banco.garantir_schema(conn)
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, nome, rede, cidade, uf, url_folhetos, slug "
+                        "FROM lojas WHERE ativa ORDER BY criada_em, nome")
+            colunas = [d[0] for d in cur.description]
+            return [dict(zip(colunas, linha)) for linha in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def _baixar_paginas(urls, prefixo, referer=None):
+    os.makedirs(FOLHETOS_DIR, exist_ok=True)
+    paginas = []
+    for i, url in enumerate(urls, 1):
+        conteudo = baixar(url, referer=referer, timeout=120)
+        if conteudo[:4] == b"%PDF":
+            paginas += paginas_pdf(conteudo, f"{prefixo}-{i}")
+        else:
+            caminho = os.path.join(FOLHETOS_DIR, f"{prefixo}-{i}.jpg")
+            with open(caminho, "wb") as f:
+                f.write(conteudo)
+            paginas.append(caminho)
+    return paginas
+
+
+def coletar_assai(loja, hoje):
+    nid = int(loja["slug"]) if str(loja.get("slug") or "").isdigit() else None
+    pagina = loja.get("url_folhetos") or ASSAI_PAGINA
+    folhetos = folhetos_assai(hoje, nid=nid, pagina=pagina)
+    log(f"{loja['nome']}: {len(folhetos)} folhetos válidos hoje")
+    encontrados = {}
+    for folheto in folhetos:
+        paginas = _baixar_paginas(folheto["paginas"],
+                                  f"{loja['id']}-{folheto['id']}", pagina)
+        achados = coletar_loja(paginas, loja["id"],
+                               f"até {folheto['fim']:%d/%m/%Y}", pagina)
+        encontrados.update(achados)
+    return encontrados, [{"id": f["id"], "inicio": str(f["inicio"]),
+                          "fim": str(f["fim"]), "paginas": len(f["paginas"])}
+                         for f in folhetos]
+
+
+def coletar_atacadao(loja, hoje):
+    slug_loja = loja.get("slug") or ""
+    if not slug_loja and loja.get("url_folhetos"):
+        slug_loja = (urllib.parse.parse_qs(
+            urllib.parse.urlparse(loja["url_folhetos"]).query)
+            .get("storeName") or [""])[0]
+    folhetos = folhetos_atacadao(slug_loja)
+    log(f"{loja['nome']}: {len(folhetos)} folhetos")
+    encontrados = {}
+    for folheto in folhetos:
+        url = folheto.get("documentUrl")
+        if not url:
+            continue
+        prefixo = f"{loja['id']}-{hashlib.md5(url.encode()).hexdigest()[:8]}"
+        paginas = _baixar_paginas([url], prefixo)
+        fim = (folheto.get("endsAt") or "")[:10]
+        validade = f"até {fim[8:10]}/{fim[5:7]}/{fim[:4]}" if fim else None
+        encontrados.update(coletar_loja(paginas, loja["id"], validade, url))
+    return encontrados, [{"nome": f.get("name"), "inicio": f.get("startsAt"),
+                          "fim": f.get("endsAt")} for f in folhetos]
+
+
+def coletar_generico(loja, hoje):
+    """Rede sem adaptador conhecido: baixa a página de folhetos, procura
+    PDFs/imagens de folheto e extrai com o mesmo parser. Se não achar
+    folheto legível, levanta erro honesto em vez de inventar preço."""
+    url = loja.get("url_folhetos")
+    if not url:
+        raise RuntimeError("loja sem URL de folhetos cadastrada")
+    html = baixar(url, timeout=60).decode("utf-8", "ignore")
+    links = []
+    for href in re.findall(r'(?:href|src)=["\']([^"\']+)["\']', html):
+        absoluto = urllib.parse.urljoin(url, href)
+        if re.search(r"\.(pdf|jpe?g|png)(\?|$)", absoluto, re.I) and \
+                re.search(r"folheto|encarte|oferta|tabloide|jornal", absoluto, re.I):
+            if absoluto not in links:
+                links.append(absoluto)
+    if not links:
+        raise RuntimeError(
+            "não encontrei folheto (PDF/imagem) na página desta loja; "
+            "ela precisa de um adaptador próprio ou da URL direta do folheto")
+    paginas = _baixar_paginas(links[:12], loja["id"], url)
+    encontrados = coletar_loja(paginas, loja["id"], None, url)
+    if not encontrados:
+        raise RuntimeError("folheto baixado, mas nenhum item legível no OCR")
+    return encontrados, [{"url": u} for u in links[:12]]
+
+
+def coletar_loja_cadastrada(loja, hoje):
+    rede = normalizar(loja.get("rede") or "")
+    if "assai" in rede:
+        return coletar_assai(loja, hoje)
+    if "atacadao" in rede:
+        return coletar_atacadao(loja, hoje)
+    return coletar_generico(loja, hoje)
+
+
+def varredura(origem="manual"):
+    hoje = datetime.date.today()
+    log(f"=== Varredura {hoje} (origem: {origem}) ===")
+    detalhes = {"fontes": {}, "erros": []}
+    todos = {}
+
+    lojas = lojas_ativas()
+    log(f"Lojas ativas cadastradas: {[l['nome'] for l in lojas]}")
+    for loja in lojas:
+        try:
+            achados, fonte = coletar_loja_cadastrada(loja, hoje)
+            detalhes["fontes"][loja["id"]] = fonte
+            for chave, item in achados.items():
+                if chave in todos:
+                    todos[chave]["precos"].update(item["precos"])
+                else:
+                    todos[chave] = item
+        except Exception as exc:  # noqa: BLE001
+            detalhes["erros"].append(f"{loja['nome']}: {exc}")
+            log(f"ERRO {loja['nome']}: {exc}")
+
+    produtos = list(todos.values())
+    # Imagens: catálogo oficial primeiro, recorte do folheto depois.
+    com_imagem = 0
+    for item in produtos:
+        imagem = imagem_catalogo_atacadao(item["nome"])
+        if not imagem and item.get("_pagina"):
+            try:
+                imagem = recorte_folheto(item["_pagina"], item["_caixa"],
+                                         item["nome"])
+            except Exception:  # noqa: BLE001
+                imagem = None
+        if imagem:
+            item["imagem"] = imagem
+            com_imagem += 1
+        item.pop("_pagina", None)
+        item.pop("_caixa", None)
+        for loja in lojas:
+            item["precos"].setdefault(loja["id"], None)
+
+    limpeza = referencias_limpeza(produtos)
+    sem_oferta = [i for i in limpeza
+                  if not any(i["precos"].values())]
+    detalhes["sem_oferta"] = sem_oferta
+    detalhes["nota"] = (
+        f"Preços só no app, dos folhetos válidos em {hoje:%d/%m/%Y}, "
+        "extraídos automaticamente por OCR das páginas dos folhetos. "
+        "Folhetos estaduais/regionais de SP que valem para estas lojas fora "
+        "das exceções do rodapé. Item com oferta no folheto mas sem preço "
+        "no app aparece como \"sem preço no app\". Linguiça: somente "
+        "toscana Aurora.")
+
+    por_loja = {loja["id"]: sum(1 for p in produtos if p["precos"].get(loja["id"]))
+                for loja in lojas}
+    com_preco_app = sum(1 for p in produtos for v in p["precos"].values()
+                        if v and "preco" in v)
+    detalhes["contagem"] = {"total": len(produtos), "por_loja": por_loja,
+                            "com_preco_app": com_preco_app,
+                            "com_imagem": com_imagem}
+    log(f"Extraídos: {len(produtos)} produtos, por loja {por_loja}, "
+        f"{com_preco_app} preços no app, {com_imagem} com imagem")
+
+    # Trava de qualidade: extração fraca não substitui os dados bons.
+    lojas_com_itens = sum(1 for v in por_loja.values() if v >= 20)
+    publicar = (len(produtos) >= 100 and com_preco_app >= 40
+                and lojas_com_itens >= min(2, len(lojas))
+                and not detalhes["erros"])
+    if not publicar:
+        log("Qualidade insuficiente para publicar; página mantém os "
+            "últimos dados bons. Varredura fica gravada no banco.")
+        detalhes["publicacao_recusada"] = (
+            "Extração abaixo do mínimo (100 produtos, 40 preços no app, "
+            "todas as lojas ativas lidas sem erro).")
+
+    conn = banco.conectar()
+    try:
+        banco.garantir_schema(conn)
+        varredura_id = banco.gravar_varredura(conn, produtos, origem,
+                                              detalhes, publicar)
+        if publicar:
+            regenerar_dados_json(conn)
+        linhas_csv = exportar_csv(conn)
+        log(f"Varredura #{varredura_id} gravada "
+            f"({'publicada' if publicar else 'não publicada'}); "
+            f"historico.csv com {linhas_csv} linhas")
+    finally:
+        conn.close()
+    return {"publicada": publicar, "total": len(produtos),
+            "por_loja": por_loja, "com_preco_app": com_preco_app,
+            "com_imagem": com_imagem, "erros": detalhes["erros"]}
+
+
+def migrar():
+    """Importa o site/dados.json atual como primeiro dia do histórico."""
+    with open(os.path.join(SITE, "dados.json"), encoding="utf-8") as f:
+        dados = json.load(f)
+    produtos = list(dados.get("produtos", []))
+    sem_oferta = []
+    for ref in dados.get("limpeza_referencias", []):
+        item = {**ref, "area": "limpeza", "categoria": None}
+        if any(ref.get("precos", {}).values()):
+            produtos.append(item)
+        else:
+            sem_oferta.append(item)
+    detalhes = {"nota": dados.get("nota", ""), "sem_oferta": sem_oferta,
+                "migracao": "dados.json conferido pelo agente em 15/12/2026"}
+    conn = banco.conectar()
+    try:
+        banco.garantir_schema(conn)
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM varreduras WHERE publicada")
+            if cur.fetchone()[0]:
+                log("Já existe varredura publicada; migração pulada.")
+                return
+        vid = banco.gravar_varredura(conn, produtos, "migracao", detalhes, True)
+        regenerar_dados_json(conn)
+        linhas = exportar_csv(conn)
+        log(f"Migração concluída: varredura #{vid}, {len(produtos)} produtos, "
+            f"historico.csv com {linhas} linhas")
+    finally:
+        conn.close()
+
+
+def completar_imagens():
+    """Busca imagem oficial para produtos publicados que estão sem."""
+    conn = banco.conectar()
+    try:
+        banco.garantir_schema(conn)
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, nome FROM produtos WHERE imagem IS NULL "
+                        "ORDER BY area, nome")
+            faltando = cur.fetchall()
+        log(f"{len(faltando)} produtos sem imagem")
+        achadas = 0
+        for produto_id, nome in faltando:
+            imagem = imagem_catalogo_atacadao(nome)
+            if imagem:
+                with conn.cursor() as cur:
+                    cur.execute("UPDATE produtos SET imagem=%s WHERE id=%s",
+                                (imagem, produto_id))
+                achadas += 1
+        conn.commit()
+        regenerar_dados_json(conn)
+        log(f"Imagens completadas: {achadas} de {len(faltando)}")
+    finally:
+        conn.close()
+
+
+def importar_catalogo():
+    """Cadastra as lojas verificáveis das regiões da família, inativas,
+    prontas para o usuário adicionar com um toque."""
+    with open(os.path.join(BASE, "catalogo_lojas.json"), encoding="utf-8") as f:
+        catalogo = json.load(f)
+    conn = banco.conectar()
+    try:
+        banco.garantir_schema(conn)
+        for loja in catalogo:
+            loja_id = slug(loja["nome"] + " " + (loja.get("cidade") or ""))
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO lojas (id, nome, endereco, rede, cidade, uf, "
+                    "bairro, regiao, url_folhetos, fonte_url, ativa) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,FALSE) "
+                    "ON CONFLICT (id) DO UPDATE SET nome=EXCLUDED.nome, "
+                    "endereco=EXCLUDED.endereco, rede=EXCLUDED.rede, "
+                    "cidade=EXCLUDED.cidade, uf=EXCLUDED.uf, "
+                    "bairro=EXCLUDED.bairro, regiao=EXCLUDED.regiao, "
+                    "url_folhetos=EXCLUDED.url_folhetos, "
+                    "fonte_url=EXCLUDED.fonte_url",
+                    (loja_id, loja["nome"], loja.get("endereco"),
+                     loja.get("rede"), loja.get("cidade"), loja.get("uf"),
+                     loja.get("bairro"), loja.get("regiao"),
+                     loja.get("url_folhetos"), loja.get("fonte_url")))
+        # As 3 lojas atuais ganham a região também.
+        with conn.cursor() as cur:
+            cur.execute("UPDATE lojas SET regiao='Taboão da Serra/SP' "
+                        "WHERE id IN ('assai','atacadao_tesouro','atacadao_regis')")
+        conn.commit()
+        log(f"Catálogo importado: {len(catalogo)} lojas disponíveis")
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--migrar", action="store_true")
+    parser.add_argument("--imagens", action="store_true")
+    parser.add_argument("--catalogo", action="store_true")
+    parser.add_argument("--origem", default="manual")
+    args = parser.parse_args()
+    if args.migrar:
+        migrar()
+    elif args.catalogo:
+        importar_catalogo()
+    elif args.imagens:
+        completar_imagens()
+    else:
+        resultado = varredura(args.origem)
+        print(json.dumps(resultado, ensure_ascii=False))

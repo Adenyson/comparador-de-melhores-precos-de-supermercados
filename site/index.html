@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comparador de preços — 3 lojas</title>
+<meta name="description" content="Comparativo de preços no app: Assaí Taboão Centro, Atacadão Tesouro e Atacadão Régis.">
+<style>
+:root{
+  --bg:#f4f6f3; --card:#fff; --ink:#17211a; --muted:#68766c; --line:#e3e9e1;
+  --green:#14713c; --green-dark:#0b4d28; --green-soft:#e6f4ea; --amber:#f5a623;
+  --red:#c0392b; --radius:18px; --shadow:0 10px 30px rgba(20,60,35,.10);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:linear-gradient(135deg,var(--green-dark),var(--green) 60%,#1d9150);color:#fff;padding:28px 18px 22px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 16px}
+header .wrap{padding:0}
+.eyebrow{font-size:.78rem;letter-spacing:.14em;text-transform:uppercase;opacity:.85;font-weight:700}
+h1{margin:6px 0 8px;font-size:clamp(1.7rem,5vw,2.6rem);line-height:1.08}
+.sub{margin:0;opacity:.92;max-width:720px;line-height:1.45}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.pill{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:999px;padding:6px 12px;font-size:.85rem;font-weight:600}
+.toolbar{position:sticky;top:0;z-index:20;background:rgba(244,246,243,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:12px 0}
+.search{display:flex;gap:10px;flex-wrap:wrap}
+.search input{flex:1 1 240px;padding:13px 16px;border:1.5px solid var(--line);border-radius:999px;font-size:1rem;background:#fff;outline:none}
+.search input:focus{border-color:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
+.btn-refresh{flex:0 0 auto;border:0;background:var(--green);color:#fff;border-radius:999px;padding:13px 20px;font-weight:800;font-size:.95rem;cursor:pointer;box-shadow:var(--shadow)}
+.btn-refresh:hover{background:var(--green-dark)}
+.btn-refresh:disabled{opacity:.65;cursor:wait}
+.refresh-status{color:var(--muted);font-size:.85rem;margin-top:8px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.chip{border:1.5px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:8px 16px;font-weight:700;cursor:pointer;font-size:.92rem}
+.chip.active{background:var(--green);border-color:var(--green);color:#fff}
+section{padding:26px 0 6px}
+.sec-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+.sec-head h2{margin:0;font-size:1.55rem}
+.sec-head p{margin:0;color:var(--muted)}
+.cat{margin:20px 0 12px;font-size:1.05rem;color:var(--green-dark);display:flex;align-items:center;gap:10px}
+.cat::after{content:"";flex:1;height:1px;background:var(--line)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow);display:flex;flex-direction:column}
+.thumb{background:#fff;height:230px;display:flex;align-items:center;justify-content:center;padding:14px;border-bottom:1px solid var(--line)}
+.thumb img{max-width:100%;max-height:100%;object-fit:contain}
+.placeholder{width:100%;height:100%;border:2px dashed var(--line);border-radius:12px;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:16px;background:linear-gradient(180deg,#fbfcfa,#f1f5ef)}
+.placeholder b{color:var(--ink);font-size:1rem}
+.body{padding:16px;display:flex;flex-direction:column;gap:12px;flex:1}
+.name{font-size:1.08rem;font-weight:800;line-height:1.25;margin:0}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tag{font-size:.76rem;font-weight:700;border-radius:999px;padding:4px 10px;background:var(--green-soft);color:var(--green-dark)}
+.tag.valid{background:#fff4dd;color:#8a5a00}
+.tag.tie{background:#eef1ff;color:#33439c}
+.prices{display:flex;flex-direction:column;gap:8px;margin-top:auto}
+.price{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px}
+.price .store{font-weight:700;font-size:.92rem}
+.price .store small{display:block;color:var(--muted);font-weight:500;font-size:.76rem}
+.price .value{text-align:right;font-weight:900;font-size:1.12rem;white-space:nowrap}
+.price .value small{display:block;color:var(--muted);font-weight:600;font-size:.74rem}
+.price.best{border-color:var(--green);background:var(--green-soft)}
+.price.best .value{color:var(--green-dark)}
+.badge{display:inline-block;background:var(--green);color:#fff;font-size:.68rem;font-weight:800;letter-spacing:.04em;border-radius:999px;padding:3px 8px;margin-left:6px;vertical-align:2px;text-transform:uppercase}
+.price.none{opacity:.62}
+.price.none .value{font-size:.88rem;font-weight:700;color:var(--muted)}
+.note{color:var(--muted);font-size:.88rem;line-height:1.4;margin:0}
+.empty{background:#fff;border:1.5px dashed var(--line);border-radius:var(--radius);padding:28px;text-align:center;color:var(--muted)}
+footer{padding:34px 0 44px;color:var(--muted);font-size:.9rem;line-height:1.55}
+.hidden{display:none!important}
+.btn-hist{border:1.5px solid var(--line);background:#fff;color:var(--green-dark);border-radius:999px;padding:8px 14px;font-weight:700;cursor:pointer;font-size:.88rem;align-self:flex-start}
+.btn-hist:hover{border-color:var(--green);background:var(--green-soft)}
+.hist{border-top:1px dashed var(--line);padding-top:10px;font-size:.88rem}
+.hist table{width:100%;border-collapse:collapse}
+.hist td,.hist th{padding:5px 4px;text-align:left;border-bottom:1px solid var(--line)}
+.hist th{color:var(--muted);font-size:.76rem;text-transform:uppercase;letter-spacing:.05em}
+.lojas-box{background:#fff;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px}
+.loja-linha{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:12px 0}
+.loja-linha:last-child{border-bottom:0}
+.btn-grande{border:0;background:var(--green);color:#fff;border-radius:999px;padding:15px 24px;font-weight:800;font-size:1.05rem;cursor:pointer}
+.btn-grande:hover{background:var(--green-dark)}
+.btn-simples{border:1.5px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:11px 18px;font-weight:700;cursor:pointer;font-size:.95rem}
+.campo{display:block;margin:14px 0}
+.campo span{display:block;font-weight:800;margin-bottom:6px}
+.campo input,.campo select{width:100%;padding:14px 16px;border:1.5px solid var(--line);border-radius:14px;font-size:1.05rem;background:#fff}
+.passo{color:var(--green-dark);font-weight:800;margin:20px 0 4px}
+details{margin:14px 0;color:var(--muted)}
+@media(max-width:560px){
+  .grid{grid-template-columns:1fr}
+  .thumb{height:210px}
+  header{padding:22px 16px 18px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="eyebrow">Taboão da Serra · preço no app</div>
+    <h1>Comparador de preços</h1>
+    <p class="sub">Compare os preços no app das lojas que você quiser, de qualquer cidade. O menor preço fica destacado em verde.</p>
+    <div class="meta">
+      <span class="pill" id="atualizado">Atualizando…</span>
+      <span class="pill">Menor preço no app destacado</span>
+      <span class="pill">Sem orçamento, só preços</span>
+    </div>
+  </div>
+</header>
+
+<section class="wrap" id="inicio" style="padding-top:26px">
+  <div class="lojas-box" style="text-align:center">
+    <h2 style="font-size:1.8rem;margin:0 0 8px">Onde a compra sai mais barata hoje?</h2>
+    <p class="note" style="font-size:1.05rem">A gente lê os folhetos das lojas que você escolher e mostra o menor preço no aplicativo, destacado em verde. Feito para a família economizar sem esforço.</p>
+    <div id="auth-botoes" style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:18px">
+      <button class="btn-grande" id="abrir-cadastro" type="button">Criar cadastro</button>
+      <a class="btn-simples" href="comparador-de-melhores-precos.apk" download style="padding:15px 24px;font-size:1.05rem;text-decoration:none;display:inline-block">Baixar o aplicativo Android</a>
+      <button class="btn-simples" id="abrir-entrar" type="button" style="padding:15px 24px;font-size:1.05rem">Entrar</button>
+    </div>
+    <div id="auth-form" class="hidden" style="text-align:left;max-width:460px;margin:18px auto 0">
+      <label class="campo" id="campo-nome"><span>Seu nome</span><input id="auth-nome" autocomplete="name" placeholder="Ex.: Maria"></label>
+      <label class="campo"><span>Seu e-mail</span><input id="auth-email" type="email" autocomplete="email" placeholder="voce@exemplo.com"></label>
+      <label class="campo"><span>Sua senha</span><input id="auth-senha" type="password" autocomplete="current-password" placeholder="Pelo menos 8 letras ou números"></label>
+      <button class="btn-grande" id="auth-enviar" type="button" style="width:100%">Continuar</button>
+      <p class="note" id="auth-status" style="margin-top:12px"></p>
+    </div>
+    <div id="auth-logado" class="hidden" style="margin-top:16px">
+      <p style="font-size:1.1rem;margin:0 0 12px">Olá, <b id="auth-ola"></b>! Escolha suas lojas abaixo e veja a comparação.</p>
+      <button class="btn-simples" id="sair" type="button">Sair da conta</button>
+    </div>
+  </div>
+</section>
+
+<div class="toolbar">
+  <div class="wrap">
+    <div class="search">
+      <input id="busca" type="search" placeholder="Buscar produto… ex.: costela, Aurora, Pinho Sol" aria-label="Buscar produto">
+      <button class="btn-refresh" id="forcar" type="button">Forçar atualização</button>
+    </div>
+    <div class="refresh-status" id="refresh-status">Preços dos folhetos do dia, guardados no banco com histórico dia após dia. O botão dispara a varredura completa dos folhetos das 3 lojas agora; ela também roda sozinha todo dia de manhã. <a href="historico.csv">Baixar histórico em CSV</a></div>
+    <div class="chips" id="filtros">
+      <button class="chip active" data-area="todas">Tudo</button>
+      <button class="chip" data-area="misturas">Misturas / Carnes</button>
+      <button class="chip" data-area="limpeza">Limpeza</button>
+      <button class="chip" data-area="mercado">Mercado</button>
+    </div>
+  </div>
+</div>
+
+<main class="wrap">
+  <section id="sec-misturas" data-area="misturas">
+    <div class="sec-head"><h2>Misturas / Carnes</h2><p>Boi primeiro, depois frango e linguiça toscana Aurora. <span id="count-misturas"></span></p></div>
+    <div id="misturas"></div>
+  </section>
+
+  <section id="sec-limpeza" data-area="limpeza">
+    <div class="sec-head"><h2>Limpeza</h2><p>Referências fixas, sempre pelo menor preço por litro.</p></div>
+    <div class="grid" id="limpeza"></div>
+  </section>
+
+  <section id="sec-mercado" data-area="mercado">
+    <div class="sec-head"><h2>Mercado</h2><p>Todo o resto dos folhetos válidos, agrupado por categoria aqui dentro. <span id="count-mercado"></span></p></div>
+    <div id="mercado"></div>
+  </section>
+  <section id="sec-lojas">
+    <div class="sec-head"><h2>Lojas da sua região</h2><p>Toque em <b>Adicionar</b> nas lojas que você quer comparar. Você pode escolher quantas quiser, de qualquer cidade.</p></div>
+    <div class="lojas-box">
+      <div id="lista-lojas">Carregando lojas…</div>
+      <h3 style="margin:24px 0 0">Adicionar uma loja</h3>
+      <p class="note">É rapidinho: escolha a rede, diga a cidade e o nome da loja. Na próxima atualização de preços, ela entra na comparação.</p>
+      <p class="passo">1. Qual é a rede do mercado?</p>
+      <label class="campo"><span>Rede</span>
+        <select id="nova-rede">
+          <option>Assaí</option>
+          <option>Atacadão</option>
+          <option>Outra rede</option>
+        </select>
+      </label>
+      <p class="passo">2. Em que cidade fica?</p>
+      <label class="campo"><span>Cidade</span><input id="nova-cidade" placeholder="Ex.: Penedo"></label>
+      <label class="campo"><span>Estado (UF)</span><input id="nova-uf" placeholder="Ex.: AL" maxlength="2"></label>
+      <p class="passo">3. Qual é o nome da loja?</p>
+      <label class="campo"><span>Nome da loja</span><input id="nova-nome" placeholder="Ex.: Assaí Penedo Centro"></label>
+      <details>
+        <summary>Opções avançadas (só se souber)</summary>
+        <label class="campo"><span>Identificador da loja na rede</span><input id="nova-slug" placeholder="Ex.: taboao-da-serra"></label>
+        <label class="campo"><span>Link da página de folhetos</span><input id="nova-url" placeholder="https://…"></label>
+      </details>
+      <label class="campo"><span>Senha de administrador</span><input id="admin-senha" type="password" placeholder="Senha para poder alterar as lojas"></label>
+      <button class="btn-grande" id="adicionar-loja" type="button">Adicionar loja</button>
+      <p class="note" id="lojas-status" style="margin-top:12px"></p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p id="nota"></p>
+    <p><b>App criado por Adenyson. Para mais contatos, envie um e-mail para adenyson@outlook.com</b></p>
+    <p>Imagens ilustrativas dos produtos. Preços dos folhetos válidos das lojas, considerando apenas o preço no app como o preço pago. Item fora do folheto ou sem preço no app aparece indicado, sem substituição.</p>
+  </div>
+</footer>
+
+<script>
+const fmt = v => v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const esc = t => String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let DADOS=null, areaAtiva='todas';
+
+function menorPreco(precos){
+  const vals=Object.values(precos||{}).filter(p=>p && typeof p.preco==='number').map(p=>p.preco);
+  return vals.length?Math.min(...vals):null;
+}
+function empateAtacadao(precos){
+  const a=precos?.atacadao_tesouro?.preco, b=precos?.atacadao_regis?.preco;
+  return typeof a==='number' && a===b;
+}
+function thumbHTML(item){
+  if(item.imagem){
+    return `<div class="thumb"><img src="${esc(item.imagem)}" alt="${esc(item.nome)}" loading="lazy"></div>`;
+  }
+  return `<div class="thumb"><div class="placeholder"><b>${esc(item.nome)}</b><span>Imagem ainda não disponível</span></div></div>`;
+}
+function precosHTML(item){
+  const menor=menorPreco(item.precos);
+  return '<div class="prices">'+DADOS.lojas.map(loja=>{
+    const p=item.precos?.[loja.id];
+    if(!p || typeof p.preco!=='number'){
+      const txt = p && p.sem_preco_app ? 'sem preço no app' : 'não está no folheto';
+      return `<div class="price none"><div class="store">${loja.nome}<small>${loja.endereco}</small></div><div class="value">${txt}</div></div>`;
+    }
+    const best = menor!==null && p.preco===menor;
+    const extra = p.por_kg ? `${fmt(p.por_kg)}/kg` : (p.por_litro ? `${fmt(p.por_litro)}/L` : `no app · ${p.unidade||''}`);
+    return `<div class="price${best?' best':''}"><div class="store">${loja.nome}${best?'<span class="badge">menor no app</span>':''}<small>${loja.endereco}</small></div><div class="value">${fmt(p.preco)}<small>${extra}</small></div></div>`;
+  }).join('')+'</div>';
+}
+function cardHTML(item){
+  const tags=[];
+  if(item.categoria) tags.push(`<span class="tag">${item.categoria}</span>`);
+  if(item.validade) tags.push(`<span class="tag valid">válido ${item.validade}</span>`);
+  if(empateAtacadao(item.precos)) tags.push('<span class="tag tie">empate nos dois Atacadão</span>');
+  if(item.status) tags.push(`<span class="tag valid">${item.status}</span>`);
+  return `<article class="card" data-nome="${(item.nome+' '+(item.categoria||'')).toLowerCase()}">
+    ${thumbHTML(item)}
+    <div class="body">
+      <h3 class="name">${esc(item.nome)}</h3>
+      ${tags.length?`<div class="tags">${tags.join('')}</div>`:''}
+      ${item.nota?`<p class="note">${esc(item.nota)}</p>`:''}
+      ${precosHTML(item)}
+      <button class="btn-hist" type="button" data-hist="${esc(item.nome)}">Ver histórico de preço</button>
+      <div class="hist hidden"></div>
+    </div>
+  </article>`;
+}
+function render(){
+  if(!DADOS) return;
+  const termo=document.getElementById('busca').value.trim().toLowerCase();
+  const ok=item=>!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo);
+
+  const ordem=['Boi','Frango','Linguiça Aurora','Linguiça'];
+  const misturas=(DADOS.produtos||[]).filter(p=>p.area==='misturas' && ok(p));
+  const cats=[...new Set(misturas.map(p=>p.categoria||'Outros'))]
+    .sort((a,b)=>(ordem.indexOf(a)<0?99:ordem.indexOf(a))-(ordem.indexOf(b)<0?99:ordem.indexOf(b)));
+  document.getElementById('misturas').innerHTML = misturas.length
+    ? cats.map(c=>`<h3 class="cat">${c}</h3><div class="grid">${misturas.filter(p=>(p.categoria||'Outros')===c).map(cardHTML).join('')}</div>`).join('')
+    : '<div class="empty">Nenhum item de mistura encontrado para essa busca.</div>';
+
+  const limpeza=(DADOS.limpeza_referencias||[]).filter(ok);
+  document.getElementById('limpeza').innerHTML = limpeza.length
+    ? limpeza.map(cardHTML).join('')
+    : '<div class="empty">Nenhum item de limpeza encontrado para essa busca.</div>';
+
+  const mercado=(DADOS.produtos||[]).filter(p=>p.area==='mercado' && ok(p));
+  const mordem=['Mercearia','Hortifruti','Frios','Congelados','Bebidas','Higiene','Limpeza','Bazar'];
+  const mcats=[...new Set(mercado.map(p=>p.categoria||'Outros'))]
+    .sort((a,b)=>(mordem.indexOf(a)<0?99:mordem.indexOf(a))-(mordem.indexOf(b)<0?99:mordem.indexOf(b)));
+  document.getElementById('mercado').innerHTML = mercado.length
+    ? mcats.map(c=>`<h3 class="cat">${c} (${mercado.filter(p=>(p.categoria||'Outros')===c).length})</h3><div class="grid">${mercado.filter(p=>(p.categoria||'Outros')===c).map(cardHTML).join('')}</div>`).join('')
+    : '<div class="empty">Ainda sem produtos de mercado nesta varredura dos folhetos. Assim que a próxima conferência completa rodar, eles aparecem aqui por categoria.</div>';
+
+  const totM=(DADOS.produtos||[]).filter(p=>p.area==='misturas').length;
+  const totMerc=(DADOS.produtos||[]).filter(p=>p.area==='mercado').length;
+  document.getElementById('count-misturas').textContent=totM?`(${totM} itens)`:'';
+  document.getElementById('count-mercado').textContent=totMerc?`(${totMerc} itens)`:'';
+  document.querySelectorAll('main section').forEach(s=>{
+    s.classList.toggle('hidden', areaAtiva!=='todas' && s.dataset.area!==areaAtiva);
+  });
+}
+async function carregarDados(){
+  const r=await fetch('dados.json?v='+Date.now(),{cache:'no-store'});
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  DADOS=await r.json();
+  document.getElementById('atualizado').textContent='Dados de '+DADOS.atualizado_em;
+  document.getElementById('nota').textContent=DADOS.nota||'';
+  render();
+}
+async function forcarAtualizacao(){
+  const btn=document.getElementById('forcar');
+  const status=document.getElementById('refresh-status');
+  btn.disabled=true; btn.textContent='Varrendo folhetos…';
+  try{
+    const r=await fetch('atualizar',{method:'POST'});
+    const resp=await r.json().catch(()=>({}));
+    if(r.status===429 || r.status===409){
+      status.textContent=resp.mensagem||'Já tem uma varredura recente.';
+      btn.disabled=false; btn.textContent='Forçar atualização';
+      return;
+    }
+    if(!r.ok) throw new Error(resp.mensagem||('HTTP '+r.status));
+    status.textContent='Varredura completa rodando nos folhetos das 3 lojas… pode levar alguns minutos. A página atualiza sozinha quando terminar.';
+    const timer=setInterval(async()=>{
+      try{
+        const s=await (await fetch('atualizar/status',{cache:'no-store'})).json();
+        if(!s.rodando){
+          clearInterval(timer);
+          btn.disabled=false; btn.textContent='Forçar atualização';
+          if(s.erro){
+            status.textContent='A varredura falhou: '+s.erro+' Os preços exibidos continuam sendo os últimos conferidos.';
+          }else if(s.resultado && s.resultado.publicada){
+            await carregarDados();
+            status.textContent='Varredura concluída e publicada: '+s.resultado.total+' produtos, '+s.resultado.com_preco_app+' preços no app. Histórico guardado no banco.';
+          }else if(s.resultado){
+            status.textContent='Varredura concluída, mas a extração automática veio fraca ('+s.resultado.total+' produtos) e não substituiu os dados conferidos. Ela ficou gravada no banco para análise.';
+          }
+        }
+      }catch(e){ /* tenta de novo no próximo ciclo */ }
+    },5000);
+  }catch(e){
+    status.textContent='Não consegui disparar a varredura agora. Tente de novo em instantes.';
+    btn.disabled=false; btn.textContent='Forçar atualização';
+  }
+}
+/* dados carregam depois de saber quem está logado */
+document.getElementById('forcar').addEventListener('click',forcarAtualizacao);
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-hist]'); if(!b) return;
+  const caixa=b.parentElement.querySelector('.hist');
+  if(!caixa.classList.contains('hidden')){ caixa.classList.add('hidden'); return; }
+  caixa.classList.remove('hidden');
+  caixa.innerHTML='Carregando histórico…';
+  try{
+    const r=await fetch('historico?produto='+encodeURIComponent(b.dataset.hist),{cache:'no-store'});
+    const resp=await r.json();
+    if(!resp.historico || !resp.historico.length){
+      caixa.innerHTML='Sem histórico ainda para este item. Ele entra no acompanhamento a partir da primeira varredura em que aparecer.';
+      return;
+    }
+    caixa.innerHTML='<table><tr><th>Data</th><th>Loja</th><th>Preço no app</th></tr>'+
+      resp.historico.map(h=>`<tr><td>${h.data.split('-').reverse().join('/')}</td><td>${esc(h.loja)}</td><td>${h.preco_app!==null?fmt(h.preco_app)+(h.unidade?' / '+esc(h.unidade):''):'sem preço no app'}</td></tr>`).join('')+
+      '</table>';
+  }catch(err){
+    caixa.innerHTML='Não consegui carregar o histórico agora.';
+  }
+});
+document.getElementById('busca').addEventListener('input',render);
+
+// ---- Minhas lojas ----
+const senhaAdmin=()=>document.getElementById('admin-senha').value;
+async function carregarLojas(){
+  const caixa=document.getElementById('lista-lojas');
+  try{
+    const resp=await (await fetch('lojas',{cache:'no-store'})).json();
+    const regioes=[...new Set(resp.lojas.map(l=>l.regiao||'Minhas lojas'))];
+    caixa.innerHTML=regioes.map(regiao=>`
+      <h3 class="cat">${esc(regiao)}</h3>`+resp.lojas.filter(l=>(l.regiao||'Minhas lojas')===regiao).map(l=>`
+      <div class="loja-linha">
+        <div><b>${esc(l.nome)}</b><br><small>${esc([l.bairro,l.cidade,l.uf].filter(Boolean).join(' · '))}${l.endereco?' — '+esc(l.endereco):''}<br>${EU.logado && (EU.minhas_lojas||[]).includes(l.id)?'✅ nas suas lojas':(l.url_folhetos?'disponível para adicionar':'disponível — ainda sem folheto online legível')}</small></div>
+        <div>
+          ${EU.logado && (EU.minhas_lojas||[]).includes(l.id)
+            ? `<button class="btn-simples" data-minha-loja="${esc(l.id)}" data-adicionar="0">Tirar das minhas lojas</button>`
+            : `<button class="btn-grande" data-minha-loja="${esc(l.id)}" data-adicionar="1">Adicionar</button>`}
+          <button class="btn-simples" data-loja-remover="${esc(l.id)}">Remover</button>
+        </div>
+      </div>`).join('')).join('') || 'Nenhuma loja cadastrada ainda.';
+  }catch(e){ caixa.textContent='Não consegui carregar as lojas agora.'; }
+}
+async function chamarLojas(url,metodo,corpo){
+  const r=await fetch(url,{method:metodo,headers:{'Content-Type':'application/json','X-Admin-Token':senhaAdmin()},body:corpo?JSON.stringify(corpo):undefined});
+  const resp=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(resp.erro||('HTTP '+r.status));
+  return resp;
+}
+document.getElementById('adicionar-loja').addEventListener('click',async()=>{
+  const status=document.getElementById('lojas-status');
+  const redeSel=document.getElementById('nova-rede').value;
+  try{
+    await chamarLojas('lojas','POST',{
+      nome:document.getElementById('nova-nome').value,
+      rede:redeSel==='Outra rede'?'Outra':redeSel,
+      cidade:document.getElementById('nova-cidade').value,
+      uf:document.getElementById('nova-uf').value,
+      slug:document.getElementById('nova-slug').value,
+      url_folhetos:document.getElementById('nova-url').value,
+      ativa:true
+    });
+    status.textContent='Loja adicionada! Ela entra na comparação na próxima atualização de preços.';
+    carregarLojas();
+  }catch(e){ status.textContent='Não deu certo: '+e.message; }
+});
+document.getElementById('lista-lojas').addEventListener('click',async e=>{
+  const status=document.getElementById('lojas-status');
+  const minha=e.target.closest('[data-minha-loja]');
+  if(minha){
+    if(!EU.logado){ mostrarForm('cadastro'); document.getElementById('inicio').scrollIntoView({behavior:'smooth'}); status.textContent='Crie seu cadastro ou entre para escolher suas lojas.'; return; }
+    try{
+      const r=await fetch(`minhas-lojas/${minha.dataset.minhaLoja}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({adicionar:minha.dataset.adicionar==='1'})});
+      if(!r.ok) throw new Error('Não foi possível salvar sua escolha.');
+      await carregarEu(); await carregarDados(); carregarLojas();
+      status.textContent=minha.dataset.adicionar==='1'?'Loja adicionada às suas lojas! Ela entra na comparação.':'Loja retirada das suas lojas.';
+    }catch(err){ status.textContent=err.message; }
+    return;
+  }
+  const acao=e.target.closest('[data-loja-acao]');
+  const remover=e.target.closest('[data-loja-remover]');
+  try{
+    if(acao){ await chamarLojas(`lojas/${acao.dataset.lojaId}/${acao.dataset.lojaAcao}`,'POST',{}); }
+    else if(remover){ await chamarLojas(`lojas/${remover.dataset.lojaRemover}`,'DELETE'); }
+    else return;
+    status.textContent='Pronto!';
+    carregarLojas();
+  }catch(err){ status.textContent='Não deu certo: '+err.message; }
+});
+carregarLojas();
+document.getElementById('filtros').addEventListener('click',e=>{
+  const b=e.target.closest('.chip'); if(!b) return;
+  document.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));
+  b.classList.add('active'); areaAtiva=b.dataset.area; render();
+});
+// ---- Conta do usuário ----
+let EU={logado:false,minhas_lojas:[]};
+let modoAuth='cadastro';
+function mostrarForm(modo){
+  modoAuth=modo;
+  document.getElementById('auth-form').classList.remove('hidden');
+  document.getElementById('campo-nome').classList.toggle('hidden',modo==='entrar');
+  document.getElementById('auth-enviar').textContent=modo==='cadastro'?'Criar meu cadastro':'Entrar';
+  document.getElementById('auth-status').textContent='';
+}
+document.getElementById('abrir-cadastro').addEventListener('click',()=>mostrarForm('cadastro'));
+document.getElementById('abrir-entrar').addEventListener('click',()=>mostrarForm('entrar'));
+document.getElementById('auth-enviar').addEventListener('click',async()=>{
+  const status=document.getElementById('auth-status');
+  try{
+    const r=await fetch(modoAuth==='cadastro'?'cadastro':'entrar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      nome:document.getElementById('auth-nome').value,
+      email:document.getElementById('auth-email').value,
+      senha:document.getElementById('auth-senha').value
+    })});
+    const resp=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(resp.erro||'Não foi possível continuar.');
+    await carregarEu(); await carregarDados(); carregarLojas();
+    document.getElementById('sec-lojas').scrollIntoView({behavior:'smooth'});
+  }catch(e){ status.textContent=e.message; }
+});
+document.getElementById('sair').addEventListener('click',async()=>{
+  await fetch('sair',{method:'POST'});
+  await carregarEu(); await carregarDados(); carregarLojas();
+});
+async function carregarEu(){
+  try{ EU=await (await fetch('eu',{cache:'no-store'})).json(); }catch(e){ EU={logado:false,minhas_lojas:[]}; }
+  document.getElementById('auth-botoes').classList.toggle('hidden',!!EU.logado);
+  document.getElementById('auth-form').classList.add('hidden');
+  document.getElementById('auth-logado').classList.toggle('hidden',!EU.logado);
+  if(EU.logado) document.getElementById('auth-ola').textContent=EU.nome;
+}
+carregarEu().then(()=>{carregarDados().catch(()=>{});carregarLojas();});
+
+</script>
+</body>
+</html>
