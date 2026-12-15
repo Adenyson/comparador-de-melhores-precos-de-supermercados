@@ -91,6 +91,14 @@ details{margin:14px 0;color:var(--muted)}
 .abas{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:22px auto 6px}
 .aba-btn{font-size:1.15rem;font-weight:800;padding:16px 26px;border-radius:999px;border:2px solid var(--green);background:#fff;color:var(--green);cursor:pointer}
 .aba-btn.active{background:var(--green);color:#fff}
+.resumo{margin-top:10px;background:#f7faf7;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.resumo .veredito{font-weight:800;font-size:.95rem}
+.resumo .veredito.barato{color:var(--green)}
+.resumo .veredito.caro{color:var(--red)}
+.resumo .veredito.normal{color:var(--ink)}
+.resumo .veredito.sem-base{color:var(--muted)}
+.resumo svg{display:block;width:100%;height:44px;margin-top:6px}
+.resumo .legenda{color:var(--muted);font-size:.8rem;margin-top:4px}
 </style>
 </head>
 <body>
@@ -237,6 +245,49 @@ function precosHTML(item){
     return `<div class="price${best?' best':''}"><div class="store">${loja.nome}${best?'<span class="badge">menor no app</span>':''}<small>${loja.endereco}</small></div><div class="value">${fmt(p.preco)}<small>${extra}</small></div></div>`;
   }).join('')+'</div>';
 }
+function serieMenorDoDia(item){
+  // Menor preço no app de cada dia entre as lojas que estão na comparação.
+  const porDia={};
+  for(const [lojaId,pontos] of Object.entries(item.historico||{})){
+    if(!(lojaId in (item.precos||{}))) continue;
+    for(const [data,preco] of pontos){
+      if(porDia[data]===undefined || preco<porDia[data]) porDia[data]=preco;
+    }
+  }
+  return Object.entries(porDia).sort().map(([data,preco])=>({data,preco}));
+}
+function resumoHTML(item){
+  const serie=serieMenorDoDia(item);
+  if(!serie.length) return '';
+  const atual=serie[serie.length-1].preco;
+  const anteriores=serie.slice(0,-1).map(p=>p.preco);
+  let classe='sem-base', texto;
+  if(anteriores.length<3){
+    texto='Histórico começando — ainda sem base para dizer se está barato.';
+  }else{
+    const ordenados=[...anteriores].sort((a,b)=>a-b);
+    const mediana=ordenados[Math.floor(ordenados.length/2)];
+    const menorAnterior=Math.min(...anteriores);
+    const variacao=((atual-mediana)/mediana*100).toFixed(0).replace('-','−');
+    if(atual<=menorAnterior){ classe='barato'; texto=`Barato de verdade: menor preço dos últimos ${serie.length} dias (${variacao}% vs. o preço de costume).`; }
+    else if(atual<=mediana*0.95){ classe='barato'; texto=`Está barato: ${variacao}% abaixo do preço de costume.`; }
+    else if(atual<=mediana*1.05){ classe='normal'; texto=`Preço normal: perto do que costuma custar (${variacao}%).`; }
+    else { classe='caro'; texto=`Caro: ${variacao}% acima do que costuma custar.`; }
+  }
+  let grafico='';
+  if(serie.length>=2){
+    const precos=serie.map(p=>p.preco);
+    const min=Math.min(...precos), max=Math.max(...precos), faixa=(max-min)||1;
+    const pontos=serie.map((p,i)=>{
+      const x=(i/(serie.length-1)*96+2).toFixed(1);
+      const y=(38-(p.preco-min)/faixa*32).toFixed(1);
+      return `${x},${y}`;
+    }).join(' ');
+    grafico=`<svg viewBox="0 0 100 44" preserveAspectRatio="none" role="img" aria-label="Gráfico do histórico de preço"><polyline points="${pontos}" fill="none" stroke="var(--green)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+  }
+  const fmtData=d=>d.split('-').reverse().slice(0,2).join('/');
+  return `<div class="resumo"><div class="veredito ${classe}">${texto}</div>${grafico}<div class="legenda">Menor preço no app por dia · ${fmtData(serie[0].data)} a ${fmtData(serie[serie.length-1].data)} · hoje ${fmt(atual)}</div></div>`;
+}
 function cardHTML(item){
   const tags=[];
   if(item.categoria) tags.push(`<span class="tag">${item.categoria}</span>`);
@@ -250,6 +301,7 @@ function cardHTML(item){
       ${tags.length?`<div class="tags">${tags.join('')}</div>`:''}
       ${item.nota?`<p class="note">${esc(item.nota)}</p>`:''}
       ${precosHTML(item)}
+      ${resumoHTML(item)}
       <button class="btn-hist" type="button" data-hist="${esc(item.nome)}">Ver histórico de preço</button>
       <div class="hist hidden"></div>
     </div>

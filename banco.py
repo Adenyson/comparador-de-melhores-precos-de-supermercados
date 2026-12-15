@@ -261,6 +261,18 @@ def dados_publicados(conn):
         # Produtos da varredura sem nenhuma oferta (ex.: referências de
         # limpeza fora do folheto) entram pelo registro de presença:
         cur.execute(
+            "SELECT p.nome AS produto, o.loja_id, o.data, "
+            "MIN(o.preco_app) AS preco FROM ofertas o "
+            "JOIN produtos p ON p.id = o.produto_id "
+            "JOIN varreduras v ON v.id = o.varredura_id AND v.publicada "
+            "WHERE o.preco_app IS NOT NULL "
+            "GROUP BY p.nome, o.loja_id, o.data ORDER BY p.nome, o.data")
+        historico = {}
+        for linha in cur.fetchall():
+            historico.setdefault(linha["produto"], {}).setdefault(
+                linha["loja_id"], []).append(
+                [linha["data"].isoformat(), float(linha["preco"])])
+        cur.execute(
             "SELECT id, nome, endereco, rede, cidade, uf, ativa FROM lojas "
             "ORDER BY criada_em, nome")
         lojas_db = cur.fetchall()
@@ -295,6 +307,9 @@ def dados_publicados(conn):
     for item in detalhes.get("sem_oferta", []):
         if item["nome"] not in produtos:
             produtos[item["nome"]] = item
+    for nome, item in produtos.items():
+        if nome in historico:
+            item["historico"] = historico[nome]
     lista = list(produtos.values())
     limpeza = [p for p in lista if p.get("area") == "limpeza"]
     demais = [p for p in lista if p.get("area") != "limpeza"]
