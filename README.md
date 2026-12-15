@@ -221,6 +221,24 @@ alterar o catálogo global de lojas continua restrito ao administrador
 (sessão admin ou `admin-token.txt`); usuário comum só escolhe as lojas
 dele.
 
+### Esqueci minha senha
+
+No login há o link **Esqueci minha senha**: a pessoa informa o e-mail
+cadastrado e o programa gera um link de redefinição com validade de
+**1 hora, uso único**, guardado no banco só como hash, e envia
+automaticamente para o e-mail de contato da plataforma. A resposta é
+sempre genérica ("Se o e-mail estiver cadastrado, enviamos o link"),
+sem revelar se a conta existe. Ao trocar, a nova senha é guardada com
+hash forte (scrypt) e as sessões antigas são invalidadas.
+
+O envio usa SMTP configurável em `smtp.json` no servidor (arquivo
+restrito, fora do GitHub), com `host`, `porta`, `usuario`, `senha` e
+`remetente`. **Enquanto não houver SMTP configurado**, o mecanismo
+fica pronto e o link é registrado só em `logs/redefinicoes.log`
+(permissão restrita) para o administrador repassar manualmente. Para
+o envio automático sair, basta criar o `smtp.json` com as credenciais
+de um servidor de e-mail real e reiniciar o container do comparador.
+
 ## Aplicativo Android (APK)
 
 O APK abre o programa do servidor em tela cheia, com ícone e nome

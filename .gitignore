@@ -39,6 +39,5 @@ __pycache__/
 *.keystore
 *.idsig
 
-# Imagens baixadas e pacotes temporários
-imagens-novos/
-*.tar.gz
+smtp.json
+logs/redefinicoes.log

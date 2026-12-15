@@ -131,6 +131,11 @@ details{margin:14px 0;color:var(--muted)}
       <label class="campo"><span>Seu e-mail</span><input id="auth-email" type="email" autocomplete="email" placeholder="voce@exemplo.com"></label>
       <label class="campo"><span>Sua senha</span><input id="auth-senha" type="password" autocomplete="current-password" placeholder="Pelo menos 8 letras ou números"></label>
       <button class="btn-grande" id="auth-enviar" type="button" style="width:100%">Continuar</button>
+      <p style="text-align:center;margin-top:12px"><a href="#" id="esqueci-senha">Esqueci minha senha</a></p>
+      <div id="redefinir-box" class="hidden">
+        <label class="campo"><span>Nova senha</span><input id="nova-senha" type="password" autocomplete="new-password" placeholder="Pelo menos 8 letras ou números"></label>
+        <button class="btn-grande" id="redefinir-enviar" type="button" style="width:100%">Trocar minha senha</button>
+      </div>
       <p class="note" id="auth-status" style="margin-top:12px"></p>
     </div>
     <div id="auth-logado" class="hidden" style="margin-top:16px">
@@ -713,6 +718,29 @@ async function carregarEu(){
   document.getElementById('auth-logado').classList.toggle('hidden',!EU.logado);
   if(EU.logado) document.getElementById('auth-ola').textContent=EU.nome;
 }
+document.getElementById('esqueci-senha').addEventListener('click',async e=>{
+  e.preventDefault();
+  const status=document.getElementById('auth-status');
+  const email=document.getElementById('auth-email').value.trim();
+  if(!email){ status.textContent='Digite seu e-mail acima e toque em Esqueci minha senha de novo.'; return; }
+  const r=await fetch('esqueci-senha',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
+  const resp=await r.json().catch(()=>({}));
+  status.textContent=resp.mensagem||'Se o e-mail estiver cadastrado, enviamos o link de redefinição para ele.';
+});
+const tokenRedefinir=new URLSearchParams(location.search).get('redefinir');
+if(tokenRedefinir){
+  mostrarForm('entrar');
+  document.getElementById('redefinir-box').classList.remove('hidden');
+  document.getElementById('auth-status').textContent='Digite sua nova senha abaixo.';
+  document.getElementById('inicio').scrollIntoView();
+}
+document.getElementById('redefinir-enviar').addEventListener('click',async()=>{
+  const status=document.getElementById('auth-status');
+  const r=await fetch('redefinir-senha',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:tokenRedefinir,senha:document.getElementById('nova-senha').value})});
+  const resp=await r.json().catch(()=>({}));
+  status.textContent=r.ok?resp.mensagem:(resp.erro||'Não deu certo.');
+  if(r.ok) document.getElementById('redefinir-box').classList.add('hidden');
+});
 carregarEu().then(()=>{carregarDados().catch(()=>{});carregarLojas();carregarAcompanhados();});
 
 </script>

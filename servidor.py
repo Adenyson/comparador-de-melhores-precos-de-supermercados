@@ -142,6 +142,45 @@ def criar_sessao(handler, usuario_id):
     return (f"sessao={token}; HttpOnly; SameSite=Lax; Path=/; "
             f"Max-Age={30 * 24 * 3600}{seguro}")
 
+def enviar_email_redefinicao(email, link):
+    """Envia o link por SMTP configurado em smtp.json (arquivo restrito
+    no servidor, fora do GitHub: host, porta, usuario, senha, remetente).
+    Sem SMTP configurado, registra o link só no log restrito do servidor
+    para o administrador repassar — nunca inventa credencial."""
+    caminho = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "smtp.json")
+    if os.path.exists(caminho):
+        import smtplib
+        from email.message import EmailMessage
+        with open(caminho, encoding="utf-8") as f:
+            cfg = json.load(f)
+        msg = EmailMessage()
+        msg["Subject"] = "Redefinir sua senha — Comparador de preços"
+        msg["From"] = cfg["remetente"]
+        msg["To"] = email
+        msg.set_content(
+            "Olá! Para criar uma nova senha no Comparador de melhores "
+            f"preços de supermercados, abra este link (vale por 1 hora):\n"
+            f"{link}\n\nSe não foi você que pediu, ignore este e-mail.")
+        with smtplib.SMTP(cfg["host"], int(cfg.get("porta", 587)),
+                          timeout=30) as smtp:
+            smtp.starttls()
+            smtp.login(cfg["usuario"], cfg["senha"])
+            smtp.send_message(msg)
+        return "email"
+    log = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                       "logs", "redefinicoes.log")
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(f"{email} {link}\n")
+    try:
+        os.chmod(log, 0o640)
+        os.chown(log, 1000, 1000)  # dono do servidor consegue repassar
+    except OSError:
+        pass
+    return "log"
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=SITE, **kwargs)
@@ -205,6 +244,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         rota = urlparse(self.path).path
+        if rota in ("/esqueci-senha", "/redefinir-senha"):
+            self._redefinir_post(rota)
+            return
         if rota in ("/cadastro", "/entrar", "/sair") or re.fullmatch(
                 r"/minhas-lojas/[a-z0-9-]+", rota):
             self._auth_post(rota)
@@ -270,6 +312,75 @@ class Handler(SimpleHTTPRequestHandler):
                     "mensagem": "Varredura completa iniciada nos folhetos "
                                 "das 3 lojas. Pode levar alguns minutos."}, 202)
 
+
+    def _redefinir_post(self, rota):
+        corpo = self._corpo_json()
+        if rota == "/esqueci-senha":
+            email = str(corpo.get("email") or "").strip().lower()[:160]
+            # Resposta sempre genérica: não revela se a conta existe.
+            resposta = {"status": "ok", "mensagem":
+                        "Se o e-mail estiver cadastrado, enviamos o link "
+                        "de redefinição para ele."}
+            conn = banco.conectar()
+            try:
+                banco.garantir_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("SELECT id FROM usuarios WHERE email=%s",
+                                (email,))
+                    linha = cur.fetchone()
+                    if linha:
+                        token = secrets.token_urlsafe(32)
+                        cur.execute(
+                            "INSERT INTO redefinicoes_senha (token_hash, "
+                            "usuario_id, expira_em) VALUES (%s,%s, "
+                            "now() + interval '1 hour')",
+                            (hashlib.sha256(token.encode()).hexdigest(),
+                             linha[0]))
+                        conn.commit()
+                        base = ("https://servidor.tail99836a.ts.net"
+                                if self.headers.get("X-Forwarded-Proto")
+                                == "https" else
+                                f"http://{self.headers.get('Host', '')}")
+                        enviar_email_redefinicao(
+                            email, f"{base}/?redefinir={token}")
+            finally:
+                conn.close()
+            self._json(resposta)
+            return
+        # /redefinir-senha
+        token = str(corpo.get("token") or "")
+        senha = str(corpo.get("senha") or "")
+        if len(senha) < 8:
+            self._json({"erro": "A nova senha precisa de pelo menos 8 "
+                                 "letras ou números."}, 400)
+            return
+        conn = banco.conectar()
+        try:
+            banco.garantir_schema(conn)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT usuario_id FROM redefinicoes_senha WHERE "
+                    "token_hash=%s AND usada_em IS NULL AND expira_em>now()",
+                    (hashlib.sha256(token.encode()).hexdigest(),))
+                linha = cur.fetchone()
+                if not linha:
+                    self._json({"erro": "Link inválido ou vencido. Peça "
+                                         "um novo em Esqueci minha senha."},
+                               400)
+                    return
+                cur.execute("UPDATE usuarios SET senha_hash=%s WHERE id=%s",
+                            (hash_senha(senha), linha[0]))
+                cur.execute(
+                    "UPDATE redefinicoes_senha SET usada_em=now() WHERE "
+                    "token_hash=%s",
+                    (hashlib.sha256(token.encode()).hexdigest(),))
+                cur.execute("DELETE FROM sessoes WHERE usuario_id=%s",
+                            (linha[0],))
+            conn.commit()
+        finally:
+            conn.close()
+        self._json({"status": "ok", "mensagem":
+                    "Senha trocada! Entre com a nova senha."})
 
     def _auth_post(self, rota):
         corpo = self._corpo_json()
