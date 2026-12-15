@@ -460,6 +460,33 @@ class Handler(SimpleHTTPRequestHandler):
             self._json({"termo": termo, "resultados": resultados,
                         "fontes": fontes,
                         "data": datetime.date.today().isoformat()})
+        elif rota.path == "/catalogo-online":
+            termo = (parse_qs(rota.query).get("q") or [""])[0].strip()[:80]
+            try:
+                itens = online.catalogo_relevantes(termo or None)
+            except Exception as exc:  # noqa: BLE001
+                self._json({"erro": f"catálogo online não lido: {exc}",
+                            "itens": []}, 503)
+                return
+            try:
+                conn = banco.conectar()
+                try:
+                    banco.garantir_schema(conn)
+                    banco.gravar_catalogo_online(conn, itens)
+                finally:
+                    conn.close()
+            except Exception:  # noqa: BLE001
+                pass  # mostrar não pode quebrar se gravar falhar
+            import datetime
+            self._json({
+                "itens": itens, "data": datetime.date.today().isoformat(),
+                "fontes": {
+                    "Atacadão (catálogo online)": f"{len(itens)} produto(s)",
+                    "Mercado Livre": "não lida automaticamente: a "
+                                     "plataforma recusou a leitura (403)",
+                    "Amazon": "não lida automaticamente: sem preços "
+                              "legíveis na busca",
+                }})
         elif rota.path == "/acompanhados":
             usuario = usuario_da_sessao(self)
             if not usuario:

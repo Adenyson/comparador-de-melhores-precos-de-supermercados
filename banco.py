@@ -271,7 +271,8 @@ def dados_publicados(conn):
             "SELECT p.nome AS produto, o.loja_id, o.data, "
             "MIN(o.preco_app) AS preco FROM ofertas o "
             "JOIN produtos p ON p.id = o.produto_id "
-            "JOIN varreduras v ON v.id = o.varredura_id AND v.publicada "
+            "JOIN varreduras v ON v.id = o.varredura_id AND " 
+            "(v.publicada OR v.origem = 'catalogo-online') "
             "WHERE o.preco_app IS NOT NULL "
             "GROUP BY p.nome, o.loja_id, o.data ORDER BY p.nome, o.data")
         historico = {}
@@ -339,3 +340,40 @@ def dados_publicados(conn):
         "limpeza_referencias": limpeza,
         "produtos": demais,
     }
+
+
+def gravar_catalogo_online(conn, itens, loja_id="atacadao_tesouro"):
+    """Grava preços do catálogo online no histórico, com a fonte marcada
+    na nota e na unidade — nunca como preço no app de folheto."""
+    import datetime
+    hoje = datetime.date.today()
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id FROM varreduras WHERE origem='catalogo-online' "
+            "AND iniciada_em::date=%s ORDER BY id DESC LIMIT 1", (hoje,))
+        linha = cur.fetchone()
+        if linha:
+            varredura_id = linha[0]
+        else:
+            cur.execute(
+                "INSERT INTO varreduras (origem, status, publicada, "
+                "total_produtos, detalhes) VALUES ('catalogo-online',"
+                "'concluida', FALSE, %s, %s) RETURNING id",
+                (len(itens), psycopg2.extras.Json(
+                    {"fonte": "catálogo online Atacadão"})))
+            varredura_id = cur.fetchone()[0]
+    for item in itens:
+        pid = produto_id(conn, item["nome"], "mercado",
+                         "Catálogo online", None, hoje)
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO ofertas (varredura_id, produto_id, loja_id, "
+                "data, preco_app, unidade, nota, fonte_url) "
+                "VALUES (%s,%s,%s,%s,%s,'catálogo online',%s,%s) "
+                "ON CONFLICT (varredura_id, produto_id, loja_id) "
+                "DO UPDATE SET preco_app=EXCLUDED.preco_app",
+                (varredura_id, pid, loja_id, hoje, item["preco"],
+                 f"Fonte: {item['fonte']} · {item['tipo_preco']} · "
+                 f"{item['frete']}", item.get("link")))
+    conn.commit()
+    return varredura_id

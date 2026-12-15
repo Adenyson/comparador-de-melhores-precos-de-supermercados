@@ -157,6 +157,7 @@ details{margin:14px 0;color:var(--muted)}
       <button class="chip" data-area="misturas">Misturas / Carnes</button>
       <button class="chip" data-area="limpeza">Limpeza</button>
       <button class="chip" data-area="mercado">Mercado</button>
+      <button class="chip" data-area="catalogo">Catálogo online</button>
     </div>
   </div>
 </div>
@@ -173,6 +174,15 @@ details{margin:14px 0;color:var(--muted)}
       <div id="resultado-online" style="margin-top:14px"></div>
       <div id="acompanhados"></div>
     </div>
+  </section>
+  <section data-aba="comparar" id="sec-catalogo" data-area="catalogo">
+    <div class="sec-head"><h2>Catálogo online</h2><p>Produtos do catálogo online das lojas, direto aqui — preço de catálogo (não é preço no app do folheto), com loja e data da consulta. <span id="count-catalogo"></span></p></div>
+    <div class="search" style="margin-bottom:14px">
+      <input id="busca-catalogo" type="search" placeholder="Buscar dentro do catálogo online… ex.: arroz" aria-label="Buscar no catálogo online">
+      <button class="btn-refresh" id="procurar-catalogo" type="button">Buscar</button>
+    </div>
+    <div id="catalogo-online" class="grid">Carregando catálogo online…</div>
+    <p class="note" id="catalogo-fontes"></p>
   </section>
   <section data-aba="comparar" id="sec-misturas" data-area="misturas">
     <div class="sec-head"><h2>Misturas / Carnes</h2><p>Boi primeiro, depois frango e linguiça toscana Aurora. <span id="count-misturas"></span></p></div>
@@ -369,7 +379,7 @@ function render(){
   const totMerc=(DADOS.produtos||[]).filter(p=>p.area==='mercado').length;
   document.getElementById('count-misturas').textContent=totM?`(${totM} itens)`:'';
   document.getElementById('count-mercado').textContent=totMerc?`(${totMerc} itens)`:'';
-  document.querySelectorAll('main section').forEach(s=>{
+  document.querySelectorAll('main section[data-area]').forEach(s=>{
     s.classList.toggle('hidden', areaAtiva!=='todas' && s.dataset.area!==areaAtiva);
   });
 }
@@ -552,6 +562,26 @@ document.getElementById('lista-lojas').addEventListener('click',async e=>{
   }catch(err){ status.textContent='Não deu certo: '+err.message; }
 });
 carregarLojas();
+async function carregarCatalogo(termo=''){
+  const caixa=document.getElementById('catalogo-online');
+  caixa.innerHTML='Carregando catálogo online…';
+  try{
+    const resp=await (await fetch('catalogo-online'+(termo?'?q='+encodeURIComponent(termo):''),{cache:'no-store'})).json();
+    const itens=resp.itens||[];
+    document.getElementById('count-catalogo').textContent=itens.length?`(${itens.length} produtos)`:'';
+    caixa.innerHTML=itens.map(i=>`<article class="card"><div class="body">
+      <h3 class="name">${esc(i.nome)}</h3>
+      <div class="tags"><span class="tag">catálogo online</span></div>
+      <div class="prices"><div class="price best"><div class="store">${esc(i.fonte)}<small>${esc(i.tipo_preco)} · ${esc(i.frete)} · consultado em ${resp.data.split('-').reverse().join('/')}</small></div><div class="value">${fmt(i.preco)}</div></div></div>
+      <p class="note"><a href="${esc(i.link)}" target="_blank" rel="noopener">Ver no site da loja</a></p>
+    </div></article>`).join('') || '<p class="note">Nenhum produto no catálogo online para essa busca.</p>';
+    document.getElementById('catalogo-fontes').textContent=
+      Object.entries(resp.fontes||{}).map(([f,s])=>`${f}: ${s}`).join(' · ');
+  }catch(e){ caixa.innerHTML='<p class="note">Não consegui carregar o catálogo online agora.</p>'; }
+}
+document.getElementById('procurar-catalogo').addEventListener('click',()=>
+  carregarCatalogo(document.getElementById('busca-catalogo').value.trim()));
+carregarCatalogo();
 document.getElementById('filtros').addEventListener('click',e=>{
   const b=e.target.closest('.chip'); if(!b) return;
   document.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));

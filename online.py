@@ -116,3 +116,22 @@ def buscar_todas(termo):
         except Exception as exc:  # noqa: BLE001
             fontes[nome] = f"não lida automaticamente: {exc}"
     return resultados, fontes
+
+
+TERMOS_RELEVANTES = ["arroz 5kg", "feijão 1kg", "café 500g", "leite 1l",
+                     "óleo de soja 900ml", "açúcar 1kg", "macarrão 500g",
+                     "farinha de trigo 1kg", "frango inteiro", "ovo 30 unidades"]
+
+
+def catalogo_relevantes(termo=None):
+    """Produtos de mercado mais relevantes do catálogo online do
+    Atacadão (ou busca dentro do catálogo), sem duplicar."""
+    termos = [termo] if termo else TERMOS_RELEVANTES
+    vistos, resultados = set(), []
+    for t in termos:
+        for item in buscar_atacadao_catalogo(t, limite=4):
+            if item["nome"] in vistos:
+                continue
+            vistos.add(item["nome"])
+            resultados.append(item)
+    return resultados
