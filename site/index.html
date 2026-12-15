@@ -152,6 +152,10 @@ details{margin:14px 0;color:var(--muted)}
       <button class="btn-refresh" id="forcar" type="button">Forçar atualização</button>
     </div>
     <div class="refresh-status" id="refresh-status">Preços dos folhetos do dia, guardados no banco com histórico dia após dia. O botão dispara a varredura completa dos folhetos das 3 lojas agora; ela também roda sozinha todo dia de manhã. <a href="historico.csv">Baixar histórico em CSV</a></div>
+    <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;font-size:1.02rem">
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="mostrar-fisicos" checked style="width:22px;height:22px"> Mostrar meus mercados</label>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="mostrar-online" checked style="width:22px;height:22px"> Mostrar lojas online</label>
+    </div>
     <div class="chips" id="filtros">
       <button class="chip active" data-area="todas">Tudo</button>
       <button class="chip" data-area="misturas">Misturas / Carnes</button>
@@ -165,8 +169,8 @@ details{margin:14px 0;color:var(--muted)}
 <main class="wrap">
   <section data-aba="comparar" id="sec-busca-online">
     <div class="lojas-box">
-      <h2 style="margin:0 0 6px">Não achou nos folhetos?</h2>
-      <p class="note">Digite o produto e a gente procura nas lojas online (Mercado Livre, Amazon e catálogo online do Atacadão). Preço online pode ter frete e prazo — quando o frete não dá para confirmar, mostramos "frete a conferir".</p>
+      <h2 style="margin:0 0 6px">Barra de busca das lojas online</h2>
+      <p class="note">Não achou no que o filtro mostra? Digite o produto e a gente procura nas lojas online (Mercado Livre, Amazon e catálogo online do Atacadão). Preço online pode ter frete e prazo — quando o frete não dá para confirmar, mostramos "frete a conferir".</p>
       <div class="search">
         <input id="busca-online" type="search" placeholder="Ex.: café pilão 500g" aria-label="Buscar produto fora dos folhetos">
         <button class="btn-refresh" id="procurar-online" type="button">Procurar online</button>
@@ -455,6 +459,23 @@ document.addEventListener('click',async e=>{
   }
 });
 document.getElementById('busca').addEventListener('input',render);
+// Interruptores: o usuário escolhe mostrar mercados físicos e/ou online.
+function aplicarInterruptores(){
+  const fisicos=document.getElementById('mostrar-fisicos').checked;
+  const online=document.getElementById('mostrar-online').checked;
+  localStorage.setItem('mostrar-fisicos',fisicos?'1':'0');
+  localStorage.setItem('mostrar-online',online?'1':'0');
+  for(const id of ['sec-misturas','sec-limpeza','sec-mercado'])
+    document.getElementById(id).style.display=fisicos?'':'none';
+  for(const id of ['sec-catalogo','sec-busca-online'])
+    document.getElementById(id).style.display=online?'':'none';
+}
+for(const id of ['mostrar-fisicos','mostrar-online']){
+  const salvo=localStorage.getItem(id);
+  if(salvo!==null) document.getElementById(id).checked=salvo==='1';
+  document.getElementById(id).addEventListener('change',aplicarInterruptores);
+}
+aplicarInterruptores();
 
 // ---- Minhas lojas ----
 const senhaAdmin=()=>document.getElementById('admin-senha').value;
