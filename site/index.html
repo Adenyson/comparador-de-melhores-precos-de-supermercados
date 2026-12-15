@@ -72,7 +72,20 @@ footer{padding:34px 0 44px;color:var(--muted);font-size:.9rem;line-height:1.55}
 .hist table{width:100%;border-collapse:collapse}
 .hist td,.hist th{padding:5px 4px;text-align:left;border-bottom:1px solid var(--line)}
 .hist th{color:var(--muted);font-size:.76rem;text-transform:uppercase;letter-spacing:.05em}
-.lojas-box{background:#fff;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px}
+.lojas-box{background:#fff;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px}
+#sec-lojas .sec-head{margin-bottom:8px}
+#sec-lojas .sec-head h2{margin:0}
+#sec-lojas .sec-head p{margin:4px 0 0}
+.barra-selecionadas{position:sticky;top:8px;z-index:15;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#e9f6ee;border:1.5px solid var(--green);border-radius:14px;padding:10px 14px;margin:10px 0;font-weight:800}
+.filtros-rapidos{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.filtros-rapidos .campo{margin:0}
+.filtros-rapidos .campo span{font-size:.85rem}
+.filtros-rapidos input,.filtros-rapidos select{padding:10px 12px;font-size:1rem}
+details.filtros-mais{margin:4px 0 8px}
+details.filtros-mais summary{cursor:pointer;font-weight:800;color:var(--green-dark);padding:8px 0}
+.loja-linha .btn-grande{padding:11px 20px;font-size:1rem}
+.loja-linha .btn-simples{padding:9px 14px}
+@media(max-width:560px){.lojas-box{padding:12px}.loja-linha{padding:9px 0;gap:8px}.filtros-lojas{grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}.filtros-lojas input,.filtros-lojas select{padding:10px 12px;font-size:1rem}.passo{margin:10px 0 2px}}
 .loja-linha{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:12px 0}
 .loja-linha:last-child{border-bottom:0}
 .btn-grande{border:0;background:var(--green);color:#fff;border-radius:999px;padding:15px 24px;font-weight:800;font-size:1.05rem;cursor:pointer}
@@ -233,32 +246,19 @@ details{margin:14px 0;color:var(--muted)}
     <div id="mercado"></div>
   </section>
   <section data-aba="mercadinhos" id="sec-lojas" class="hidden">
-    <div class="sec-head"><h2>Meus mercadinhos</h2><p>Escolha aqui os mercadinhos que você quer comparar. Toque em <b>Adicionar</b> para marcar, toque de novo para desmarcar. Você pode escolher quantos quiser, de qualquer cidade. Depois é só abrir a aba <b>Comparar preços</b>.</p></div>
+    <div class="sec-head"><h2>Meus mercadinhos</h2><p>Toque em <b>Adicionar</b> nas lojas que você quer comparar. Pode escolher quantas quiser.</p></div>
+    <div class="barra-selecionadas"><span id="selecionadas-lojas">Nenhuma loja selecionada ainda</span><span class="note" id="contagem-lojas"></span></div>
     <div class="lojas-box">
       <div id="mercadinhos-sem-login" class="hidden" style="text-align:center;padding:10px 0 18px">
         <p style="font-size:1.1rem;margin:0 0 12px">Para escolher seus mercadinhos, primeiro crie seu cadastro ou entre na sua conta.</p>
         <button class="btn-grande" id="mercadinhos-criar-conta" type="button">Criar cadastro</button>
         <button class="btn-simples" id="mercadinhos-entrar" type="button" style="padding:15px 24px;font-size:1.05rem">Entrar</button>
       </div>
-      <p class="passo">1. Selecione a cidade</p>
-      <div class="filtros-lojas">
-        <label class="campo"><span>Cidade</span><select id="filtro-cidade"><option value="">Todas as cidades</option></select></label>
-        <label class="campo"><span>Estado (UF)</span><select id="filtro-uf"><option value="">Todos</option></select></label>
-        <label class="campo"><span>Região</span><select id="filtro-regiao"><option value="">Todas</option></select></label>
-      </div>
-      <p class="passo">2. Filtre os mercadinhos (pode combinar)</p>
-      <div class="filtros-lojas">
-        <label class="campo"><span>Rede</span><select id="filtro-rede"><option value="">Todas as redes</option></select></label>
-        <label class="campo"><span>Bairro</span><select id="filtro-bairro"><option value="">Todos os bairros</option></select></label>
-        <label class="campo"><span>Buscar pelo nome ou endereço</span><input id="filtro-busca" type="search" placeholder="Ex.: Assaí, Mateo Bei…"></label>
-        <label class="campo"><span>Folheto online</span><select id="filtro-folheto"><option value="">Tanto faz</option><option value="com">Com folheto online</option><option value="sem">Ainda sem folheto online</option></select></label>
-        <label class="campo"><span>Situação</span><select id="filtro-situacao"><option value="">Todas</option><option value="minhas">Já são minhas</option><option value="disponiveis">Disponíveis para adicionar</option><option value="ativas">Ativas na varredura</option></select></label>
-      </div>
-      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-        <button class="btn-simples" id="limpar-filtros" type="button">Limpar filtros</button>
-        <span class="note" id="contagem-lojas"></span>
-      </div>
-      <p class="note" id="lojas-status" role="status" style="font-weight:700;min-height:1.4em"></p>
+      <div class="filtros-rapidos"><label class="campo"><span>Cidade</span><select id="filtro-cidade"><option value="">Todas as cidades</option></select></label><label class="campo"><span>Buscar pelo nome ou endereço</span><input id="filtro-busca" type="search" placeholder="Ex.: Assaí, Mateo Bei…"></label></div>
+<details class="filtros-mais"><summary>Mais filtros: estado, região, rede, bairro…</summary>
+<div class="filtros-lojas"><label class="campo"><span>Estado (UF)</span><select id="filtro-uf"><option value="">Todos</option></select></label><label class="campo"><span>Região</span><select id="filtro-regiao"><option value="">Todas</option></select></label><label class="campo"><span>Rede</span><select id="filtro-rede"><option value="">Todas as redes</option></select></label><label class="campo"><span>Bairro</span><select id="filtro-bairro"><option value="">Todos os bairros</option></select></label><label class="campo"><span>Folheto online</span><select id="filtro-folheto"><option value="">Tanto faz</option><option value="com">Com folheto online</option><option value="sem">Ainda sem folheto online</option></select></label><label class="campo"><span>Situação</span><select id="filtro-situacao"><option value="">Todas</option><option value="minhas">Já são minhas</option><option value="disponiveis">Disponíveis para adicionar</option><option value="ativas">Ativas na varredura</option></select></label></div>
+<button class="btn-simples" id="limpar-filtros" type="button">Limpar filtros</button></details>
+<p class="note" id="lojas-status" role="status" style="font-weight:700;min-height:1.4em"></p>
       <div id="lista-lojas">Carregando lojas…</div>
       <h3 style="margin:24px 0 0">Adicionar uma loja</h3>
       <p class="note">É rapidinho: escolha a rede, diga a cidade e o nome da loja. Na próxima atualização de preços, ela entra na comparação.</p>
@@ -540,7 +540,10 @@ function renderLojas(){
   const caixa=document.getElementById('lista-lojas');
   const lista=lojasFiltradas();
   document.getElementById('contagem-lojas').textContent=
-    `${lista.length} de ${LOJAS.length} mercadinhos`;
+    `mostrando ${lista.length} de ${LOJAS.length}`;
+  const nSel=EU.logado?(EU.minhas_lojas||[]).length:0;
+  document.getElementById('selecionadas-lojas').textContent=
+    !EU.logado?'Entre para escolher suas lojas':(nSel?`✅ ${nSel} ${nSel===1?'loja selecionada':'lojas selecionadas'}`:'Nenhuma loja selecionada ainda');
   const regioes=[...new Set(lista.map(l=>l.regiao||'Minhas lojas'))];
   caixa.innerHTML=regioes.map(regiao=>`
     <h3 class="cat">${esc(regiao)}</h3>`+lista.filter(l=>(l.regiao||'Minhas lojas')===regiao).map(l=>`
