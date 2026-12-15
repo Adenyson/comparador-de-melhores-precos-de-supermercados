@@ -10,10 +10,18 @@
   --bg:#f4f6f3; --card:#fff; --ink:#17211a; --muted:#68766c; --line:#e3e9e1;
   --green:#14713c; --green-dark:#0b4d28; --green-soft:#e6f4ea; --amber:#f5a623;
   --red:#c0392b; --radius:18px; --shadow:0 10px 30px rgba(20,60,35,.10);
+  --topbar-h:64px;
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--topbar-h) + 12px)}
+body{margin:0;padding-top:var(--topbar-h);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+.topbar{position:fixed;top:0;left:0;right:0;z-index:55;height:var(--topbar-h);background:linear-gradient(135deg,var(--green-dark),var(--green) 60%,#1d9150);color:#fff;box-shadow:0 4px 16px rgba(11,77,40,.35)}
+.topbar-inner{max-width:1180px;height:100%;margin:0 auto;padding:0 14px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.marca{display:flex;align-items:center;gap:10px;min-width:0;color:#fff;text-decoration:none}
+.marca-icone{flex:0 0 auto;width:42px;height:42px;border-radius:12px;background:rgba(255,255,255,.16);border:1.5px solid rgba(255,255,255,.45);display:flex;align-items:center;justify-content:center}
+.marca-icone svg{width:26px;height:26px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.marca-nome{font-weight:900;font-size:1.08rem;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.marca-nome small{display:block;font-weight:600;font-size:.76rem;opacity:.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 header{background:linear-gradient(135deg,var(--green-dark),var(--green) 60%,#1d9150);color:#fff;padding:28px 18px 22px}
 .wrap{max-width:1180px;margin:0 auto;padding:0 16px}
 header .wrap{padding:0}
@@ -22,7 +30,7 @@ h1{margin:6px 0 8px;font-size:clamp(1.7rem,5vw,2.6rem);line-height:1.08}
 .sub{margin:0;opacity:.92;max-width:720px;line-height:1.45}
 .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .pill{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:999px;padding:6px 12px;font-size:.85rem;font-weight:600}
-.toolbar{position:sticky;top:0;z-index:20;background:rgba(244,246,243,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:12px 0}
+.toolbar{position:sticky;top:var(--topbar-h);z-index:20;background:rgba(244,246,243,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:12px 0}
 .search{display:flex;gap:10px;flex-wrap:wrap}
 .search input{flex:1 1 240px;padding:13px 16px;border:1.5px solid var(--line);border-radius:999px;font-size:1rem;background:#fff;outline:none}
 .search input:focus{border-color:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
@@ -76,7 +84,7 @@ footer{padding:34px 0 44px;color:var(--muted);font-size:.9rem;line-height:1.55}
 #sec-lojas .sec-head{margin-bottom:8px}
 #sec-lojas .sec-head h2{margin:0}
 #sec-lojas .sec-head p{margin:4px 0 0}
-.barra-selecionadas{position:sticky;top:8px;z-index:15;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#e9f6ee;border:1.5px solid var(--green);border-radius:14px;padding:10px 14px;margin:10px 0;font-weight:800}
+.barra-selecionadas{position:sticky;top:calc(var(--topbar-h) + 8px);z-index:15;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#e9f6ee;border:1.5px solid var(--green);border-radius:14px;padding:10px 14px;margin:10px 0;font-weight:800}
 .filtros-rapidos{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
 .filtros-rapidos .campo{margin:0}
 .filtros-rapidos .campo span{font-size:.85rem}
@@ -100,11 +108,14 @@ details{margin:14px 0;color:var(--muted)}
   .grid{grid-template-columns:1fr}
   .thumb{height:210px}
   header{padding:22px 16px 18px}
+  .marca-nome{font-size:.98rem}
+  .topbar-inner{padding:0 10px}
 }
 .abas{display:none}
-.menu-btn{position:fixed;top:14px;left:14px;z-index:60;width:52px;height:52px;border-radius:14px;border:2px solid rgba(255,255,255,.7);background:var(--green);color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.menu-btn{flex:0 0 auto;width:50px;height:50px;border-radius:14px;border:2px solid rgba(255,255,255,.7);background:rgba(255,255,255,.14);color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+.menu-btn:hover{background:rgba(255,255,255,.26)}
 .menu-btn span{display:block;width:24px;height:3px;background:#fff;border-radius:2px}
-.barra-lateral{position:fixed;top:0;left:0;z-index:70;width:min(320px,86vw);height:100dvh;background:#fff;box-shadow:4px 0 24px rgba(0,0,0,.25);transform:translateX(-105%);transition:transform .25s ease;padding:20px 18px;overflow-y:auto}
+.barra-lateral{position:fixed;top:0;right:0;z-index:70;width:min(320px,86vw);height:100dvh;background:#fff;box-shadow:-4px 0 24px rgba(0,0,0,.25);transform:translateX(105%);transition:transform .25s ease;padding:20px 18px;overflow-y:auto}
 .barra-lateral.aberta{transform:translateX(0)}
 .barra-lateral h2{margin:4px 40px 4px 0;font-size:1.35rem}
 .barra-lateral .menu-sub{color:var(--muted);margin:0 0 18px}
@@ -130,6 +141,15 @@ details{margin:14px 0;color:var(--muted)}
 </style>
 </head>
 <body>
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="marca" href="#" id="marca-inicio" aria-label="Comparador de melhores preços de supermercados — voltar ao início">
+      <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h2l2.4 12.2a1.5 1.5 0 0 0 1.5 1.2h8.9a1.5 1.5 0 0 0 1.5-1.2L21 8H6"/><circle cx="10" cy="21" r="1"/><circle cx="18" cy="21" r="1"/></svg></span>
+      <span class="marca-nome">Comparador de melhores preços<small>de supermercados</small></span>
+    </a>
+    <button class="menu-btn" id="menu-abrir" type="button" aria-label="Abrir menu" aria-expanded="false" aria-controls="barra-lateral"><span></span><span></span><span></span></button>
+  </div>
+</div>
 <header>
   <div class="wrap">
     <div class="eyebrow">Taboão da Serra · preço no app</div>
@@ -171,7 +191,6 @@ details{margin:14px 0;color:var(--muted)}
   </div>
 </section>
 
-<button class="menu-btn" id="menu-abrir" type="button" aria-label="Abrir menu" aria-expanded="false" aria-controls="barra-lateral"><span></span><span></span><span></span></button>
 <div class="menu-fundo" id="menu-fundo"></div>
 <aside class="barra-lateral" id="barra-lateral" aria-label="Menu do programa" aria-hidden="true">
   <button class="menu-fechar" id="menu-fechar" type="button" aria-label="Fechar menu">×</button>
@@ -706,6 +725,7 @@ const menuAbrir=document.getElementById('menu-abrir');
 function abrirMenu(){barraLateral.classList.add('aberta');menuFundo.classList.add('aberto');barraLateral.setAttribute('aria-hidden','false');menuAbrir.setAttribute('aria-expanded','true');}
 function fecharMenu(){barraLateral.classList.remove('aberta');menuFundo.classList.remove('aberto');barraLateral.setAttribute('aria-hidden','true');menuAbrir.setAttribute('aria-expanded','false');}
 menuAbrir.addEventListener('click',abrirMenu);
+document.getElementById('marca-inicio').addEventListener('click',e=>{e.preventDefault();fecharMenu();window.scrollTo({top:0,behavior:'smooth'});});
 document.getElementById('menu-fechar').addEventListener('click',fecharMenu);
 menuFundo.addEventListener('click',fecharMenu);
 document.addEventListener('keydown',e=>{if(e.key==='Escape')fecharMenu();});
