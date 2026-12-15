@@ -99,6 +99,8 @@ details{margin:14px 0;color:var(--muted)}
 .resumo .veredito.sem-base{color:var(--muted)}
 .resumo svg{display:block;width:100%;height:44px;margin-top:6px}
 .resumo .legenda{color:var(--muted);font-size:.8rem;margin-top:4px}
+.filtros-lojas{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:14px 0}
+.filtros-lojas .campo{margin:0}
 </style>
 </head>
 <body>
@@ -177,6 +179,24 @@ details{margin:14px 0;color:var(--muted)}
   <section data-aba="mercadinhos" id="sec-lojas" class="hidden">
     <div class="sec-head"><h2>Meus mercadinhos</h2><p>Escolha aqui os mercadinhos que você quer comparar. Toque em <b>Adicionar</b> para marcar, toque de novo para desmarcar. Você pode escolher quantos quiser, de qualquer cidade. Depois é só abrir a aba <b>Comparar preços</b>.</p></div>
     <div class="lojas-box">
+      <p class="passo">1. Selecione a cidade</p>
+      <div class="filtros-lojas">
+        <label class="campo"><span>Cidade</span><select id="filtro-cidade"><option value="">Todas as cidades</option></select></label>
+        <label class="campo"><span>Estado (UF)</span><select id="filtro-uf"><option value="">Todos</option></select></label>
+        <label class="campo"><span>Região</span><select id="filtro-regiao"><option value="">Todas</option></select></label>
+      </div>
+      <p class="passo">2. Filtre os mercadinhos (pode combinar)</p>
+      <div class="filtros-lojas">
+        <label class="campo"><span>Rede</span><select id="filtro-rede"><option value="">Todas as redes</option></select></label>
+        <label class="campo"><span>Bairro</span><select id="filtro-bairro"><option value="">Todos os bairros</option></select></label>
+        <label class="campo"><span>Buscar pelo nome ou endereço</span><input id="filtro-busca" type="search" placeholder="Ex.: Assaí, Mateo Bei…"></label>
+        <label class="campo"><span>Folheto online</span><select id="filtro-folheto"><option value="">Tanto faz</option><option value="com">Com folheto online</option><option value="sem">Ainda sem folheto online</option></select></label>
+        <label class="campo"><span>Situação</span><select id="filtro-situacao"><option value="">Todas</option><option value="minhas">Já são minhas</option><option value="disponiveis">Disponíveis para adicionar</option><option value="ativas">Ativas na varredura</option></select></label>
+      </div>
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <button class="btn-simples" id="limpar-filtros" type="button">Limpar filtros</button>
+        <span class="note" id="contagem-lojas"></span>
+      </div>
       <div id="lista-lojas">Carregando lojas…</div>
       <h3 style="margin:24px 0 0">Adicionar uma loja</h3>
       <p class="note">É rapidinho: escolha a rede, diga a cidade e o nome da loja. Na próxima atualização de preços, ela entra na comparação.</p>
@@ -411,24 +431,68 @@ document.getElementById('busca').addEventListener('input',render);
 
 // ---- Minhas lojas ----
 const senhaAdmin=()=>document.getElementById('admin-senha').value;
+let LOJAS=[];
+const FILTROS=['cidade','uf','regiao','rede','bairro','busca','folheto','situacao'];
+function opcoesFiltro(id,valores,rotuloTodos){
+  const sel=document.getElementById('filtro-'+id);
+  const atual=sel.value;
+  sel.innerHTML=`<option value="">${rotuloTodos}</option>`+
+    [...new Set(valores.filter(Boolean))].sort().map(v=>`<option${v===atual?' selected':''}>${esc(v)}</option>`).join('');
+}
+function lojasFiltradas(){
+  const f=Object.fromEntries(FILTROS.map(id=>[id,document.getElementById('filtro-'+id).value.trim().toLowerCase()]));
+  return LOJAS.filter(l=>{
+    if(f.cidade && (l.cidade||'').toLowerCase()!==f.cidade) return false;
+    if(f.uf && (l.uf||'').toLowerCase()!==f.uf) return false;
+    if(f.regiao && (l.regiao||'').toLowerCase()!==f.regiao) return false;
+    if(f.rede && (l.rede||'').toLowerCase()!==f.rede) return false;
+    if(f.bairro && (l.bairro||'').toLowerCase()!==f.bairro) return false;
+    if(f.busca && !(l.nome+' '+(l.endereco||'')+' '+(l.rede||'')).toLowerCase().includes(f.busca)) return false;
+    if(f.folheto==='com' && !l.url_folhetos) return false;
+    if(f.folheto==='sem' && l.url_folhetos) return false;
+    const minha=EU.logado && (EU.minhas_lojas||[]).includes(l.id);
+    if(f.situacao==='minhas' && !minha) return false;
+    if(f.situacao==='disponiveis' && minha) return false;
+    if(f.situacao==='ativas' && !l.ativa) return false;
+    return true;
+  });
+}
+function renderLojas(){
+  const caixa=document.getElementById('lista-lojas');
+  const lista=lojasFiltradas();
+  document.getElementById('contagem-lojas').textContent=
+    `${lista.length} de ${LOJAS.length} mercadinhos`;
+  const regioes=[...new Set(lista.map(l=>l.regiao||'Minhas lojas'))];
+  caixa.innerHTML=regioes.map(regiao=>`
+    <h3 class="cat">${esc(regiao)}</h3>`+lista.filter(l=>(l.regiao||'Minhas lojas')===regiao).map(l=>`
+    <div class="loja-linha">
+      <div><b>${esc(l.nome)}</b><br><small>${esc([l.rede,l.bairro,l.cidade,l.uf].filter(Boolean).join(' · '))}${l.endereco?' — '+esc(l.endereco):''}<br>${EU.logado && (EU.minhas_lojas||[]).includes(l.id)?'✅ nas suas lojas':(l.url_folhetos?'disponível para adicionar':'disponível — ainda sem folheto online legível')}</small></div>
+      <div>
+        ${EU.logado && (EU.minhas_lojas||[]).includes(l.id)
+          ? `<button class="btn-simples" data-minha-loja="${esc(l.id)}" data-adicionar="0">Tirar das minhas lojas</button>`
+          : `<button class="btn-grande" data-minha-loja="${esc(l.id)}" data-adicionar="1">Adicionar</button>`}
+        <button class="btn-simples" data-loja-remover="${esc(l.id)}">Remover</button>
+      </div>
+    </div>`).join('')).join('') || 'Nenhum mercadinho com esses filtros. Toque em Limpar filtros para ver todos.';
+}
 async function carregarLojas(){
   const caixa=document.getElementById('lista-lojas');
   try{
     const resp=await (await fetch('lojas',{cache:'no-store'})).json();
-    const regioes=[...new Set(resp.lojas.map(l=>l.regiao||'Minhas lojas'))];
-    caixa.innerHTML=regioes.map(regiao=>`
-      <h3 class="cat">${esc(regiao)}</h3>`+resp.lojas.filter(l=>(l.regiao||'Minhas lojas')===regiao).map(l=>`
-      <div class="loja-linha">
-        <div><b>${esc(l.nome)}</b><br><small>${esc([l.bairro,l.cidade,l.uf].filter(Boolean).join(' · '))}${l.endereco?' — '+esc(l.endereco):''}<br>${EU.logado && (EU.minhas_lojas||[]).includes(l.id)?'✅ nas suas lojas':(l.url_folhetos?'disponível para adicionar':'disponível — ainda sem folheto online legível')}</small></div>
-        <div>
-          ${EU.logado && (EU.minhas_lojas||[]).includes(l.id)
-            ? `<button class="btn-simples" data-minha-loja="${esc(l.id)}" data-adicionar="0">Tirar das minhas lojas</button>`
-            : `<button class="btn-grande" data-minha-loja="${esc(l.id)}" data-adicionar="1">Adicionar</button>`}
-          <button class="btn-simples" data-loja-remover="${esc(l.id)}">Remover</button>
-        </div>
-      </div>`).join('')).join('') || 'Nenhuma loja cadastrada ainda.';
+    LOJAS=resp.lojas;
+    opcoesFiltro('cidade',LOJAS.map(l=>l.cidade),'Todas as cidades');
+    opcoesFiltro('uf',LOJAS.map(l=>l.uf),'Todos');
+    opcoesFiltro('regiao',LOJAS.map(l=>l.regiao),'Todas');
+    opcoesFiltro('rede',LOJAS.map(l=>l.rede),'Todas as redes');
+    opcoesFiltro('bairro',LOJAS.map(l=>l.bairro),'Todos os bairros');
+    renderLojas();
   }catch(e){ caixa.textContent='Não consegui carregar as lojas agora.'; }
 }
+FILTROS.forEach(id=>document.getElementById('filtro-'+id).addEventListener('input',renderLojas));
+document.getElementById('limpar-filtros').addEventListener('click',()=>{
+  FILTROS.forEach(id=>document.getElementById('filtro-'+id).value='');
+  renderLojas();
+});
 async function chamarLojas(url,metodo,corpo){
   const r=await fetch(url,{method:metodo,headers:{'Content-Type':'application/json','X-Admin-Token':senhaAdmin()},body:corpo?JSON.stringify(corpo):undefined});
   const resp=await r.json().catch(()=>({}));
