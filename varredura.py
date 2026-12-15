@@ -582,6 +582,23 @@ def _baixar_paginas(urls, prefixo, referer=None):
             with open(caminho, "wb") as f:
                 f.write(conteudo)
             paginas.append(caminho)
+            try:  # registro do folheto analisado: arquivo, URL e hash
+                conn = banco.conectar()
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "CREATE TABLE IF NOT EXISTS folhetos_registro ("
+                        "id SERIAL PRIMARY KEY, loja_id TEXT REFERENCES lojas(id), "
+                        "url TEXT, arquivo TEXT, sha256 TEXT, validade_inicio DATE, "
+                        "validade_fim DATE, baixado_em TIMESTAMPTZ NOT NULL DEFAULT now(), "
+                        "UNIQUE (arquivo, sha256))")
+                    cur.execute(
+                        "INSERT INTO folhetos_registro (url, arquivo, sha256) "
+                        "VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                        (url, os.path.basename(caminho),
+                         hashlib.sha256(conteudo).hexdigest()))
+                conn.commit(); conn.close()
+            except Exception:
+                pass
     return paginas
 
 
