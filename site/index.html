@@ -88,7 +88,20 @@ details{margin:14px 0;color:var(--muted)}
   .thumb{height:210px}
   header{padding:22px 16px 18px}
 }
-.abas{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:0 auto;padding:14px 18px;position:sticky;top:0;z-index:30;background:rgba(244,246,243,.97);border-bottom:1px solid var(--line)}
+.abas{display:none}
+.menu-btn{position:fixed;top:14px;left:14px;z-index:60;width:52px;height:52px;border-radius:14px;border:2px solid rgba(255,255,255,.7);background:var(--green);color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.menu-btn span{display:block;width:24px;height:3px;background:#fff;border-radius:2px}
+.barra-lateral{position:fixed;top:0;left:0;z-index:70;width:min(320px,86vw);height:100dvh;background:#fff;box-shadow:4px 0 24px rgba(0,0,0,.25);transform:translateX(-105%);transition:transform .25s ease;padding:20px 18px;overflow-y:auto}
+.barra-lateral.aberta{transform:translateX(0)}
+.barra-lateral h2{margin:4px 40px 4px 0;font-size:1.35rem}
+.barra-lateral .menu-sub{color:var(--muted);margin:0 0 18px}
+.menu-fechar{position:absolute;top:14px;right:14px;width:42px;height:42px;border-radius:12px;border:1.5px solid var(--line);background:#fff;font-size:1.3rem;cursor:pointer}
+.menu-item{display:block;width:100%;text-align:left;font-size:1.12rem;font-weight:800;padding:16px 18px;margin:0 0 10px;border-radius:14px;border:2px solid var(--green);background:#fff;color:var(--green);cursor:pointer;text-decoration:none;box-sizing:border-box}
+.menu-item.active{background:var(--green);color:#fff}
+.menu-fundo{position:fixed;inset:0;z-index:65;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .25s ease}
+.menu-fundo.aberto{opacity:1;pointer-events:auto}
+.barra-lateral .menu-rodape{margin-top:22px;color:var(--muted);font-size:.9rem;line-height:1.5}
+
 .aba-btn{font-size:1.15rem;font-weight:800;padding:16px 26px;border-radius:999px;border:2px solid var(--green);background:#fff;color:var(--green);cursor:pointer}
 .aba-btn.active{background:var(--green);color:#fff}
 .resumo{margin-top:10px;background:#f7faf7;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
@@ -145,10 +158,22 @@ details{margin:14px 0;color:var(--muted)}
   </div>
 </section>
 
-<nav class="wrap abas" aria-label="Abas do programa">
-  <button class="aba-btn active" id="aba-btn-comparar" type="button">Comparar preços</button>
-  <button class="aba-btn" id="aba-btn-mercadinhos" type="button">Meus mercadinhos</button>
-</nav>
+<button class="menu-btn" id="menu-abrir" type="button" aria-label="Abrir menu" aria-expanded="false" aria-controls="barra-lateral"><span></span><span></span><span></span></button>
+<div class="menu-fundo" id="menu-fundo"></div>
+<aside class="barra-lateral" id="barra-lateral" aria-label="Menu do programa" aria-hidden="true">
+  <button class="menu-fechar" id="menu-fechar" type="button" aria-label="Fechar menu">×</button>
+  <h2>Menu</h2>
+  <p class="menu-sub">Escolha onde você quer ir.</p>
+  <nav aria-label="Abas do programa">
+    <button class="menu-item aba-btn active" id="aba-btn-comparar" type="button">Comparar preços</button>
+    <button class="menu-item aba-btn" id="aba-btn-mercadinhos" type="button">Meus mercadinhos</button>
+    <button class="menu-item" id="menu-cadastro" type="button">Criar cadastro</button>
+    <button class="menu-item" id="menu-entrar" type="button">Entrar</button>
+    <a class="menu-item" href="comparador-de-melhores-precos.apk" download>Baixar o aplicativo Android</a>
+    <button class="menu-item hidden" id="menu-sair" type="button">Sair da conta</button>
+  </nav>
+  <p class="menu-rodape">App criado por Adenyson.<br>Para mais contatos, envie um e-mail para <a href="mailto:adenyson@outlook.com">adenyson@outlook.com</a></p>
+</aside>
 
 <div class="toolbar" data-aba="comparar">
   <div class="wrap">
@@ -666,8 +691,21 @@ function mostrarAba(aba){
   document.getElementById('aba-btn-comparar').classList.toggle('active',aba==='comparar');
   document.getElementById('aba-btn-mercadinhos').classList.toggle('active',aba==='mercadinhos');
 }
-document.getElementById('aba-btn-comparar').addEventListener('click',()=>mostrarAba('comparar'));
-document.getElementById('aba-btn-mercadinhos').addEventListener('click',()=>{
+// ---- Barra lateral (menu de três linhas) ----
+const barraLateral=document.getElementById('barra-lateral');
+const menuFundo=document.getElementById('menu-fundo');
+const menuAbrir=document.getElementById('menu-abrir');
+function abrirMenu(){barraLateral.classList.add('aberta');menuFundo.classList.add('aberto');barraLateral.setAttribute('aria-hidden','false');menuAbrir.setAttribute('aria-expanded','true');}
+function fecharMenu(){barraLateral.classList.remove('aberta');menuFundo.classList.remove('aberto');barraLateral.setAttribute('aria-hidden','true');menuAbrir.setAttribute('aria-expanded','false');}
+menuAbrir.addEventListener('click',abrirMenu);
+document.getElementById('menu-fechar').addEventListener('click',fecharMenu);
+menuFundo.addEventListener('click',fecharMenu);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')fecharMenu();});
+document.getElementById('menu-cadastro').addEventListener('click',()=>{fecharMenu();document.getElementById('abrir-cadastro').click();document.getElementById('inicio').scrollIntoView({behavior:'smooth'});});
+document.getElementById('menu-entrar').addEventListener('click',()=>{fecharMenu();document.getElementById('abrir-entrar').click();document.getElementById('inicio').scrollIntoView({behavior:'smooth'});});
+document.getElementById('menu-sair').addEventListener('click',()=>{fecharMenu();document.getElementById('sair').click();});
+document.getElementById('aba-btn-comparar').addEventListener('click',()=>{mostrarAba('comparar');fecharMenu();});
+document.getElementById('aba-btn-mercadinhos').addEventListener('click',()=>{fecharMenu();
   mostrarAba('mercadinhos');
   document.getElementById('mercadinhos-sem-login').classList.toggle('hidden',!!EU.logado);
 });
@@ -716,6 +754,9 @@ async function carregarEu(){
   document.getElementById('auth-botoes').classList.toggle('hidden',!!EU.logado);
   document.getElementById('auth-form').classList.add('hidden');
   document.getElementById('auth-logado').classList.toggle('hidden',!EU.logado);
+  document.getElementById('menu-sair').classList.toggle('hidden',!EU.logado);
+  document.getElementById('menu-cadastro').classList.toggle('hidden',!!EU.logado);
+  document.getElementById('menu-entrar').classList.toggle('hidden',!!EU.logado);
   if(EU.logado) document.getElementById('auth-ola').textContent=EU.nome;
 }
 document.getElementById('esqueci-senha').addEventListener('click',async e=>{
