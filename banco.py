@@ -109,6 +109,13 @@ CREATE TABLE IF NOT EXISTS usuario_lojas (
     adicionada_em TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (usuario_id, loja_id)
 );
+CREATE TABLE IF NOT EXISTS acompanhamentos (
+    usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    produto_nome TEXT NOT NULL,
+    nome_norm TEXT NOT NULL,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (usuario_id, nome_norm)
+);
 CREATE INDEX IF NOT EXISTS idx_ofertas_data ON ofertas (data);
 CREATE INDEX IF NOT EXISTS idx_ofertas_produto ON ofertas (produto_id, data);
 CREATE INDEX IF NOT EXISTS idx_ofertas_loja ON ofertas (loja_id, data);

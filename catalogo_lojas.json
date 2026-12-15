@@ -240,5 +240,27 @@
   "endereco": "Avenida Mateo Bei",
   "url_folhetos": null,
   "fonte_url": "https://moovitapp.com/index/en/public_transit-Supermercados_Joanin-Sao_Paulo-site_28482702-242"
+ },
+ {
+  "nome": "Mercado Livre (online)",
+  "rede": "Mercado Livre",
+  "cidade": "Online",
+  "uf": "BR",
+  "bairro": null,
+  "regiao": "Online",
+  "endereco": "Loja online — frete e prazo a conferir",
+  "url_folhetos": "https://www.mercadolivre.com.br/",
+  "fonte_url": "https://www.mercadolivre.com.br/"
+ },
+ {
+  "nome": "Amazon (online)",
+  "rede": "Amazon",
+  "cidade": "Online",
+  "uf": "BR",
+  "bairro": null,
+  "regiao": "Online",
+  "endereco": "Loja online — frete e prazo a conferir",
+  "url_folhetos": "https://www.amazon.com.br/",
+  "fonte_url": "https://www.amazon.com.br/"
  }
 ]

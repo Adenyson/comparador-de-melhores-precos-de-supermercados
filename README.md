@@ -231,6 +231,32 @@ e permita **instalar de fontes desconhecidas** quando o Android pedir
 (é normal fora da Play Store). O código fica em `android/` e o APK é
 gerado com `android/gerar-apk.sh` (requer JDK e Android SDK).
 
+## Lojas online e busca fora dos folhetos
+
+**Mercado Livre** e **Amazon** entram no catálogo como lojas online
+(região "Online"), selecionáveis como qualquer mercadinho, com
+adaptador de varredura próprio (`online.py`): busca os produtos
+comparados e os acompanhados, grava preço, vendedor, link do anúncio
+e data no histórico. Na página fica claro que é **preço online** e que
+frete/prazo podem mudar o total — frete nunca é somado por chute;
+quando não dá para confirmar, aparece **"frete a conferir"**.
+
+Limite real das plataformas: o Mercado Livre recusou a leitura
+automática (HTTP 403 na API pública sem autenticação) e a Amazon não
+entregou preços legíveis na página de busca. Nesses casos a loja fica
+marcada como **não lida automaticamente**, sem contornar bloqueio e
+sem inventar preço. O catálogo online do Atacadão responde e é usado
+na busca, sempre rotulado como preço de catálogo (não é preço no app).
+
+**Não achou nos folhetos?** Na aba Comparar preços há a busca fora dos
+folhetos: digite o produto, o programa procura nas fontes online e
+mostra preço, loja/vendedor, link e data, com o status de cada fonte.
+O botão **Acompanhar este produto** salva na lista de acompanhamento
+do usuário; o produto entra na varredura e no histórico dia após dia,
+com o mesmo mini gráfico e veredito de barato/caro. Se não achar em
+nenhuma fonte, a página diz claramente e oferece acompanhar mesmo
+assim, para avisar quando aparecer.
+
 ## Publicação
 
 - Comparador: `https://servidor.tail99836a.ts.net` (Funnel 443 →

@@ -650,12 +650,63 @@ def coletar_generico(loja, hoje):
     return encontrados, [{"url": u} for u in links[:12]]
 
 
+def coletar_online(loja, hoje):
+    """Loja online (Mercado Livre/Amazon): busca os produtos comparados e
+    os acompanhados pelos usuários. Preço online, frete a conferir —
+    nunca soma frete inventado. Plataforma que bloqueia = erro honesto."""
+    import online
+    rede = normalizar(loja.get("rede") or "")
+    funcao = (online.buscar_mercado_livre if "mercado livre" in rede
+              else online.buscar_amazon)
+    conn = banco.conectar()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT produto_nome FROM acompanhamentos "
+                "ORDER BY produto_nome LIMIT 40")
+            nomes = [r[0] for r in cur.fetchall()]
+            cur.execute(
+                "SELECT nome FROM produtos WHERE area='misturas' "
+                "ORDER BY ultima_vez DESC LIMIT 30")
+            nomes += [r[0] for r in cur.fetchall() if r[0] not in nomes]
+    finally:
+        conn.close()
+    encontrados = {}
+    for nome in nomes[:50]:
+        achados = funcao(nome, limite=3)
+        tokens = set(normalizar(nome).split())
+        for achado in achados:
+            if "linguica" in normalizar(nome) and \
+                    "aurora" not in normalizar(achado["nome"] or ""):
+                continue
+            comum = tokens & set(normalizar(achado["nome"] or "").split())
+            if len(comum) < max(2, len(tokens) // 2):
+                continue
+            chave = normalizar(nome)
+            encontrados[chave] = {
+                "nome": nome, "area": "mercado", "categoria": "Online",
+                "fonte_url": achado["link"],
+                "nota": f"{achado['fonte']}: {achado['vendedor']} · "
+                        f"preço online, {achado['frete']}",
+                "precos": {loja["id"]: {
+                    "preco": achado["preco"],
+                    "unidade": "online · frete a conferir"}},
+            }
+            break
+    if not encontrados:
+        raise RuntimeError(
+            "nenhum produto comparado encontrado nesta loja online hoje")
+    return encontrados, [{"fonte": loja["nome"], "itens": len(encontrados)}]
+
+
 def coletar_loja_cadastrada(loja, hoje):
     rede = normalizar(loja.get("rede") or "")
     if "assai" in rede:
         return coletar_assai(loja, hoje)
     if "atacadao" in rede:
         return coletar_atacadao(loja, hoje)
+    if "mercado livre" in rede or "amazon" in rede:
+        return coletar_online(loja, hoje)
     return coletar_generico(loja, hoje)
 
 

@@ -5,7 +5,7 @@ RUN apk add --no-cache tesseract-ocr tesseract-ocr-data-por poppler-utils \
     && pip install --no-cache-dir psycopg2-binary Pillow numpy
 
 WORKDIR /app
-COPY banco.py varredura.py servidor.py criar_admin.py aplicar_imagens.py catalogo_lojas.json /app/
+COPY banco.py varredura.py servidor.py criar_admin.py aplicar_imagens.py online.py catalogo_lojas.json /app/
 
 ENV TZ=America/Sao_Paulo PYTHONUNBUFFERED=1
 EXPOSE 8899 5433

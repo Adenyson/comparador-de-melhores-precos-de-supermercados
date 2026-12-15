@@ -162,6 +162,18 @@ details{margin:14px 0;color:var(--muted)}
 </div>
 
 <main class="wrap">
+  <section data-aba="comparar" id="sec-busca-online">
+    <div class="lojas-box">
+      <h2 style="margin:0 0 6px">Não achou nos folhetos?</h2>
+      <p class="note">Digite o produto e a gente procura nas lojas online (Mercado Livre, Amazon e catálogo online do Atacadão). Preço online pode ter frete e prazo — quando o frete não dá para confirmar, mostramos "frete a conferir".</p>
+      <div class="search">
+        <input id="busca-online" type="search" placeholder="Ex.: café pilão 500g" aria-label="Buscar produto fora dos folhetos">
+        <button class="btn-refresh" id="procurar-online" type="button">Procurar online</button>
+      </div>
+      <div id="resultado-online" style="margin-top:14px"></div>
+      <div id="acompanhados"></div>
+    </div>
+  </section>
   <section data-aba="comparar" id="sec-misturas" data-area="misturas">
     <div class="sec-head"><h2>Misturas / Carnes</h2><p>Boi primeiro, depois frango e linguiça toscana Aurora. <span id="count-misturas"></span></p></div>
     <div id="misturas"></div>
@@ -545,6 +557,48 @@ document.getElementById('filtros').addEventListener('click',e=>{
   document.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));
   b.classList.add('active'); areaAtiva=b.dataset.area; render();
 });
+// ---- Busca fora dos folhetos + acompanhamento ----
+async function carregarAcompanhados(){
+  const caixa=document.getElementById('acompanhados');
+  try{
+    const resp=await (await fetch('acompanhados',{cache:'no-store'})).json();
+    if(!resp.logado || !resp.acompanhados.length){ caixa.innerHTML=''; return; }
+    caixa.innerHTML='<h3 style="margin:18px 0 8px">Produtos que você acompanha</h3>'+
+      resp.acompanhados.map(a=>`<div class="loja-linha"><div><b>${esc(a.nome)}</b><br><small>acompanhando desde ${a.desde.split('-').reverse().join('/')} · entra na varredura e no histórico</small></div><button class="btn-simples" data-desacompanhar="${esc(a.nome)}">Parar de acompanhar</button></div>`).join('');
+  }catch(e){ caixa.innerHTML=''; }
+}
+document.getElementById('procurar-online').addEventListener('click',async()=>{
+  const termo=document.getElementById('busca-online').value.trim();
+  const caixa=document.getElementById('resultado-online');
+  if(termo.length<3){ caixa.innerHTML='<p class="note">Digite o nome do produto.</p>'; return; }
+  caixa.innerHTML='<p class="note">Procurando nas lojas online…</p>';
+  try{
+    const resp=await (await fetch('buscar-produto?q='+encodeURIComponent(termo),{cache:'no-store'})).json();
+    const fontes=Object.entries(resp.fontes||{}).map(([f,s])=>`${esc(f)}: ${esc(s)}`).join(' · ');
+    let html='';
+    if(resp.resultados && resp.resultados.length){
+      html=resp.resultados.map(r=>`<div class="loja-linha"><div><b>${esc(r.nome)}</b><br><small>${esc(r.fonte)} · ${esc(r.vendedor)} · ${esc(r.tipo_preco)} · ${esc(r.frete)} · ${resp.data.split('-').reverse().join('/')}</small></div><div style="text-align:right"><b>${fmt(r.preco)}</b><br><a href="${esc(r.link)}" target="_blank" rel="noopener">Ver anúncio</a></div></div>`).join('');
+    }else{
+      html=`<p class="note">Não achei <b>${esc(termo)}</b> em nenhuma fonte online agora. Você pode acompanhar mesmo assim: quando aparecer na varredura, ele entra no histórico e a gente mostra se está barato.</p>`;
+    }
+    html+=`<p class="note" style="margin-top:10px">${fontes}</p>
+      <button class="btn-grande" id="acompanhar-produto" type="button">Acompanhar este produto</button>
+      <p class="note" id="acompanhar-status"></p>`;
+    caixa.innerHTML=html;
+    document.getElementById('acompanhar-produto').addEventListener('click',async()=>{
+      const status=document.getElementById('acompanhar-status');
+      const r=await fetch('acompanhar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nome:termo})});
+      const resp2=await r.json().catch(()=>({}));
+      status.textContent=r.ok?`Pronto! "${termo}" entrou na sua lista de acompanhamento e na próxima varredura.`:(resp2.erro||'Não deu certo.');
+      carregarAcompanhados();
+    });
+  }catch(e){ caixa.innerHTML='<p class="note">Não consegui procurar agora. Tente de novo.</p>'; }
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-desacompanhar]'); if(!b) return;
+  await fetch('acompanhar/remover',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nome:b.dataset.desacompanhar})});
+  carregarAcompanhados();
+});
 // ---- Abas: Comparar preços x Meus mercadinhos ----
 function mostrarAba(aba){
   document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('hidden',el.dataset.aba!==aba));
@@ -592,7 +646,7 @@ async function carregarEu(){
   document.getElementById('auth-logado').classList.toggle('hidden',!EU.logado);
   if(EU.logado) document.getElementById('auth-ola').textContent=EU.nome;
 }
-carregarEu().then(()=>{carregarDados().catch(()=>{});carregarLojas();});
+carregarEu().then(()=>{carregarDados().catch(()=>{});carregarLojas();carregarAcompanhados();});
 
 </script>
 </body>

@@ -27,6 +27,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(BASE, "site")
 sys.path.insert(0, BASE)
 import banco  # noqa: E402
+import online  # noqa: E402
 
 INTERVALO_MINIMO = 600  # segundos entre varreduras pelo botão
 _estado = {"rodando": False, "ultima": 0, "resultado": None, "erro": None}
@@ -201,6 +202,39 @@ class Handler(SimpleHTTPRequestHandler):
         if rota in ("/cadastro", "/entrar", "/sair") or re.fullmatch(
                 r"/minhas-lojas/[a-z0-9-]+", rota):
             self._auth_post(rota)
+            return
+        if rota in ("/acompanhar", "/acompanhar/remover"):
+            usuario = usuario_da_sessao(self)
+            if not usuario:
+                self._json({"erro": "Entre na sua conta para acompanhar "
+                                     "produtos."}, 401)
+                return
+            nome = str(self._corpo_json().get("nome") or "").strip()[:120]
+            if len(nome) < 3:
+                self._json({"erro": "Digite o nome do produto."}, 400)
+                return
+            import unicodedata
+            norm = "".join(c for c in unicodedata.normalize("NFKD", nome.lower())
+                           if not unicodedata.combining(c))
+            conn = banco.conectar()
+            try:
+                banco.garantir_schema(conn)
+                with conn.cursor() as cur:
+                    if rota == "/acompanhar":
+                        cur.execute(
+                            "INSERT INTO acompanhamentos (usuario_id, "
+                            "produto_nome, nome_norm) VALUES (%s,%s,%s) "
+                            "ON CONFLICT DO NOTHING",
+                            (usuario["id"], nome, norm))
+                    else:
+                        cur.execute(
+                            "DELETE FROM acompanhamentos WHERE "
+                            "usuario_id=%s AND nome_norm=%s",
+                            (usuario["id"], norm))
+                conn.commit()
+            finally:
+                conn.close()
+            self._json({"status": "ok", "nome": nome})
             return
         if rota == "/lojas" or re.fullmatch(r"/lojas/[a-z0-9-]+/(ativar|desativar)", rota):
             self._lojas_post(rota)
@@ -416,6 +450,35 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json({"lojas": lojas})
             except Exception as exc:  # noqa: BLE001
                 self._json({"erro": f"banco indisponível: {exc}"}, 503)
+        elif rota.path == "/buscar-produto":
+            termo = (parse_qs(rota.query).get("q") or [""])[0].strip()[:80]
+            if len(termo) < 3:
+                self._json({"erro": "Digite o nome do produto."}, 400)
+                return
+            resultados, fontes = online.buscar_todas(termo)
+            import datetime
+            self._json({"termo": termo, "resultados": resultados,
+                        "fontes": fontes,
+                        "data": datetime.date.today().isoformat()})
+        elif rota.path == "/acompanhados":
+            usuario = usuario_da_sessao(self)
+            if not usuario:
+                self._json({"logado": False, "acompanhados": []})
+                return
+            conn = banco.conectar()
+            try:
+                banco.garantir_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT produto_nome, criado_em FROM acompanhamentos "
+                        "WHERE usuario_id=%s ORDER BY criado_em",
+                        (usuario["id"],))
+                    lista = [{"nome": r[0],
+                              "desde": r[1].date().isoformat()}
+                             for r in cur.fetchall()]
+            finally:
+                conn.close()
+            self._json({"logado": True, "acompanhados": lista})
         elif rota.path == "/atualizar/status":
             self._json({"rodando": _estado["rodando"],
                         "resultado": _estado["resultado"],
