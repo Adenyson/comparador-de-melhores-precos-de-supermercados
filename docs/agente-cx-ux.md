@@ -88,3 +88,47 @@ quebrar uma regra da casa, ela é redesenhada, não publicada. Melhorias
 entram em pacotes pequenos, commitadas por etapa, verificadas no link
 público em largura de celular e descritas em linguagem simples para o
 Adenyson aprovar o que quiser da fila.
+
+## Redesenho completo de 15/12/2026 — decisões dos especialistas
+
+O Adenyson pediu para os especialistas decidirem a melhor interface sem
+perguntar prioridade a ele. Decisões tomadas e aplicadas:
+
+1. **Busca única.** As três barras (folhetos, catálogo online e lojas
+   online) viraram uma só, fixa no topo da comparação. Digitar filtra
+   folhetos e catálogo; o botão "Procurar nas lojas online" aparece logo
+   abaixo com o termo digitado, para produto fora dos folhetos.
+2. **Lista de compras com total por mercado** (fila item 8, feito). Cada
+   cartão ganhou "+ Lista"; a aba "Minha lista" mostra quantidades e
+   quanto a compra inteira sai em cada mercado, destacando a compra mais
+   barata e dizendo quais itens faltam sem preço no app, sem inventar
+   preço. Lista salva no aparelho e enviável no WhatsApp.
+3. **Navegação inferior no celular** (Comparar, Mercadinhos, Minha lista,
+   Menu) ao alcance do polegar, sem remover a barra superior fixa com o
+   seletor de três linhas à direita nem a barra lateral.
+4. **Ordem das áreas:** Misturas/Carnes, Limpeza, Mercado e só depois
+   Catálogo online — folheto (preço no app) vem antes de catálogo.
+5. **Preços do cartão ordenados** do menor para o maior, com o menor em
+   verde e selo âmbar "menor no app"; loja sem o item fica por último.
+6. **Interruptores em pílulas** para mostrar meus mercados, lojas online
+   e só favoritos, todos juntos e tocáveis, sem caixinha solta.
+7. **Atualização discreta:** botão "Forçar atualização" pequeno com a
+   explicação ao lado, sem ocupar a tela da família.
+8. **Quem já entrou não vê onboarding de novo:** os 3 passos somem e a
+   saudação traz atalhos para Comparar, Meus mercadinhos e Minha lista.
+9. **Visual:** verde da marca mantido, cartões mais arredondados, sombra
+   suave, topo com cantos arredondados, chips de área roláveis no
+   celular e hierarquia tipográfica mais clara.
+
+Mantidas todas as regras da casa: só preço no app, linguiça só Aurora,
+peito de frango nunca comparado com filé de peito, agrupamento por
+marca, mini gráfico de linha com veredito honesto, imagem real ou
+placeholder limpo, rodapé do Adenyson e APK na página inicial.
+
+Fila restante: alerta de queda de preço, modo "ir ao mercado", resumo
+da semana, validade em destaque, skeleton e teste com a família.
+10. **Só a barra superior fica fixa.** Busca compacta rolando com a página;
+    filtros, ordenação, interruptores e "Forçar atualização" recolhidos
+    no botão "Filtros, ordenação e atualização". Correção após foto do
+    Adenyson mostrando a barra de ferramentas ocupando quase a tela toda
+    do celular: produtos aparecem logo e ocupam a maior parte da tela.
