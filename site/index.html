@@ -236,6 +236,14 @@ section{padding:22px 0 4px}
    naquele mercado, o subtotal e o total. Item sem preço no app fica
    dentro da seção marcado, sem preço inventado. */
 .lista-item{display:flex;gap:10px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:12px 0;flex-wrap:wrap}
+/* Foto do produto à esquerda de cada item da lista e de cada item
+   dentro de cada mercado: miniatura fixa, sem quebrar o layout;
+   sem foto, fica um espaço reservado discreto do mesmo tamanho. */
+.foto-item{flex:0 0 64px;width:64px;height:64px;border:1px solid var(--line);border-radius:12px;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.foto-item img{max-width:100%;max-height:100%;object-fit:contain}
+.foto-item.sem-foto{border-style:dashed;background:linear-gradient(180deg,#fbfcfa,#f1f5ef);color:var(--muted);font-size:.62rem;font-weight:700;text-align:center;padding:4px}
+.lista-item .nome-foto{display:flex;gap:12px;align-items:center;min-width:0}
+.item-mercado .texto-item{flex:1;min-width:0}
 .qtd{display:inline-flex;align-items:center;gap:6px}
 .qtd button{width:40px;height:40px;border-radius:50%;border:1.5px solid var(--line);background:#fff;font-size:1.2rem;font-weight:900;cursor:pointer;color:var(--green-dark)}
 .qtd b{min-width:26px;text-align:center;font-size:1.05rem}
@@ -1308,6 +1316,16 @@ function itemDaLista(nome){
   const todos=[...(DADOS?.produtos||[]),...(DADOS?.limpeza_referencias||[])];
   return todos.find(p=>p.nome===nome)||null;
 }
+// Foto do produto para a lista: usa a mesma imagem boa já mostrada no
+// cartão; sem imagem, um espaço reservado discreto do mesmo tamanho,
+// para a foto ficar sempre do lado esquerdo sem quebrar o layout.
+function fotoListaHTML(nome){
+  const item=itemDaLista(nome);
+  if(item && item.imagem){
+    return `<div class="foto-item"><img src="${esc(item.imagem)}" alt="${esc(nome)}" loading="lazy"></div>`;
+  }
+  return `<div class="foto-item sem-foto" aria-hidden="true">sem foto</div>`;
+}
 // Desenha as quantidades e, depois, uma seção para cada mercado com os
 // itens da lista e o preço de cada um dentro daquele mercado.
 function renderLista(){
@@ -1322,7 +1340,7 @@ function renderLista(){
   }
   // Parte de cima: só ajustar quantidade de cada item da lista.
   caixa.innerHTML='<h3 style="margin:4px 0 0">Itens e quantidades</h3>'+nomes.map(nome=>`<div class="lista-item">
-    <b>${esc(nome)}</b>
+    <span class="nome-foto">${fotoListaHTML(nome)}<b>${esc(nome)}</b></span>
     <span class="qtd"><button type="button" data-lista-menos="${esc(nome)}" aria-label="Diminuir quantidade de ${esc(nome)}">−</button><b>${LISTA[nome]}</b><button type="button" data-lista-mais="${esc(nome)}" aria-label="Aumentar quantidade de ${esc(nome)}">+</button></span>
   </div>`).join('');
   // Para cada mercado, monta a lista item a item com preço e subtotal.
@@ -1360,12 +1378,14 @@ function renderLista(){
         :('com preço no app: '+(nomes.length-m.faltam.length)+' de '+nomes.length+' itens');
       const itensHTML=m.linhas.map(l=>l.preco!==null?`
         <div class="item-mercado">
-          <div><span class="nome-item">${esc(l.nome)}</span>
+          ${fotoListaHTML(l.nome)}
+          <div class="texto-item"><span class="nome-item">${esc(l.nome)}</span>
           <span class="detalhe-item">${l.qtd} × ${fmt(l.preco)}${l.unidade?' / '+esc(l.unidade):''}</span></div>
           <div class="subtotal">${fmt(l.subtotal)}</div>
         </div>`:`
         <div class="item-mercado sem-preco">
-          <div><span class="nome-item">${esc(l.nome)}</span>
+          ${fotoListaHTML(l.nome)}
+          <div class="texto-item"><span class="nome-item">${esc(l.nome)}</span>
           <span class="detalhe-item">${l.qtd} × sem preço no app aqui</span></div>
           <div class="subtotal">sem preço<br>no app aqui</div>
         </div>`).join('');
