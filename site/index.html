@@ -88,6 +88,9 @@ details{margin:14px 0;color:var(--muted)}
   .thumb{height:210px}
   header{padding:22px 16px 18px}
 }
+.abas{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:22px auto 6px}
+.aba-btn{font-size:1.15rem;font-weight:800;padding:16px 26px;border-radius:999px;border:2px solid var(--green);background:#fff;color:var(--green);cursor:pointer}
+.aba-btn.active{background:var(--green);color:#fff}
 </style>
 </head>
 <body>
@@ -121,13 +124,18 @@ details{margin:14px 0;color:var(--muted)}
       <p class="note" id="auth-status" style="margin-top:12px"></p>
     </div>
     <div id="auth-logado" class="hidden" style="margin-top:16px">
-      <p style="font-size:1.1rem;margin:0 0 12px">Olá, <b id="auth-ola"></b>! Escolha suas lojas abaixo e veja a comparação.</p>
+      <p style="font-size:1.1rem;margin:0 0 12px">Olá, <b id="auth-ola"></b>! Escolha seus mercadinhos na aba <b>Meus mercadinhos</b> e compare os preços na aba <b>Comparar preços</b>.</p>
       <button class="btn-simples" id="sair" type="button">Sair da conta</button>
     </div>
   </div>
 </section>
 
-<div class="toolbar">
+<nav class="wrap abas" aria-label="Abas do programa">
+  <button class="aba-btn active" id="aba-btn-comparar" type="button">Comparar preços</button>
+  <button class="aba-btn" id="aba-btn-mercadinhos" type="button">Meus mercadinhos</button>
+</nav>
+
+<div class="toolbar" data-aba="comparar">
   <div class="wrap">
     <div class="search">
       <input id="busca" type="search" placeholder="Buscar produto… ex.: costela, Aurora, Pinho Sol" aria-label="Buscar produto">
@@ -144,22 +152,22 @@ details{margin:14px 0;color:var(--muted)}
 </div>
 
 <main class="wrap">
-  <section id="sec-misturas" data-area="misturas">
+  <section data-aba="comparar" id="sec-misturas" data-area="misturas">
     <div class="sec-head"><h2>Misturas / Carnes</h2><p>Boi primeiro, depois frango e linguiça toscana Aurora. <span id="count-misturas"></span></p></div>
     <div id="misturas"></div>
   </section>
 
-  <section id="sec-limpeza" data-area="limpeza">
+  <section data-aba="comparar" id="sec-limpeza" data-area="limpeza">
     <div class="sec-head"><h2>Limpeza</h2><p>Referências fixas, sempre pelo menor preço por litro.</p></div>
     <div class="grid" id="limpeza"></div>
   </section>
 
-  <section id="sec-mercado" data-area="mercado">
+  <section data-aba="comparar" id="sec-mercado" data-area="mercado">
     <div class="sec-head"><h2>Mercado</h2><p>Todo o resto dos folhetos válidos, agrupado por categoria aqui dentro. <span id="count-mercado"></span></p></div>
     <div id="mercado"></div>
   </section>
-  <section id="sec-lojas">
-    <div class="sec-head"><h2>Lojas da sua região</h2><p>Toque em <b>Adicionar</b> nas lojas que você quer comparar. Você pode escolher quantas quiser, de qualquer cidade.</p></div>
+  <section data-aba="mercadinhos" id="sec-lojas" class="hidden">
+    <div class="sec-head"><h2>Meus mercadinhos</h2><p>Escolha aqui os mercadinhos que você quer comparar. Toque em <b>Adicionar</b> para marcar, toque de novo para desmarcar. Você pode escolher quantos quiser, de qualquer cidade. Depois é só abrir a aba <b>Comparar preços</b>.</p></div>
     <div class="lojas-box">
       <div id="lista-lojas">Carregando lojas…</div>
       <h3 style="margin:24px 0 0">Adicionar uma loja</h3>
@@ -421,6 +429,14 @@ document.getElementById('filtros').addEventListener('click',e=>{
   document.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));
   b.classList.add('active'); areaAtiva=b.dataset.area; render();
 });
+// ---- Abas: Comparar preços x Meus mercadinhos ----
+function mostrarAba(aba){
+  document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('hidden',el.dataset.aba!==aba));
+  document.getElementById('aba-btn-comparar').classList.toggle('active',aba==='comparar');
+  document.getElementById('aba-btn-mercadinhos').classList.toggle('active',aba==='mercadinhos');
+}
+document.getElementById('aba-btn-comparar').addEventListener('click',()=>mostrarAba('comparar'));
+document.getElementById('aba-btn-mercadinhos').addEventListener('click',()=>mostrarAba('mercadinhos'));
 // ---- Conta do usuário ----
 let EU={logado:false,minhas_lojas:[]};
 let modoAuth='cadastro';
@@ -444,6 +460,8 @@ document.getElementById('auth-enviar').addEventListener('click',async()=>{
     const resp=await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(resp.erro||'Não foi possível continuar.');
     await carregarEu(); await carregarDados(); carregarLojas();
+    // Conta nova (ou sem mercadinho escolhido) cai na aba de escolher.
+    mostrarAba(modoAuth==='cadastro' || !(EU.minhas_lojas||[]).length ? 'mercadinhos' : 'comparar');
     document.getElementById('sec-lojas').scrollIntoView({behavior:'smooth'});
   }catch(e){ status.textContent=e.message; }
 });
