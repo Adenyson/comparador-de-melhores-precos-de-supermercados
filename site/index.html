@@ -230,14 +230,31 @@ section{padding:22px 0 4px}
 .filtros-box summary::-webkit-details-marker{display:none}
 .filtros-box summary::after{content:" ▾"}
 .filtros-box[open] summary::after{content:" ▴"}
-/* Lista de compras: itens escolhidos e total da compra por mercado. */
+/* Lista de compras: primeiro a pessoa ajusta as quantidades; depois
+   cada mercado aparece como uma categoria/seção própria, com os itens
+   da lista dentro dela, um a um, mostrando o preço de cada item
+   naquele mercado, o subtotal e o total. Item sem preço no app fica
+   dentro da seção marcado, sem preço inventado. */
 .lista-item{display:flex;gap:10px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:12px 0;flex-wrap:wrap}
 .qtd{display:inline-flex;align-items:center;gap:6px}
 .qtd button{width:40px;height:40px;border-radius:50%;border:1.5px solid var(--line);background:#fff;font-size:1.2rem;font-weight:900;cursor:pointer;color:var(--green-dark)}
 .qtd b{min-width:26px;text-align:center;font-size:1.05rem}
-.total-loja{display:flex;justify-content:space-between;gap:10px;align-items:center;border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:10px;background:#fff}
-.total-loja.melhor{border-color:var(--green);background:var(--green-soft);border-width:2px}
-.total-loja .valor{font-weight:900;font-size:1.25rem;white-space:nowrap}
+.mercado-lista{border:1.5px solid var(--line);border-radius:16px;margin-top:16px;background:#fff;overflow:hidden}
+.mercado-lista.melhor{border-color:var(--green);border-width:2px}
+.mercado-cabeca{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;background:#f4faf5;padding:12px 14px;border-bottom:1.5px solid var(--line)}
+.mercado-lista.melhor .mercado-cabeca{background:var(--green-soft)}
+.mercado-cabeca h3{margin:0;font-size:1.12rem}
+.mercado-cabeca small{display:block;color:var(--muted);font-weight:700;margin-top:2px}
+.mercado-total{font-weight:900;font-size:1.3rem;white-space:nowrap;color:var(--green-dark)}
+.mercado-total small{display:block;font-size:.72rem;color:var(--muted);text-align:right;font-weight:800}
+.item-mercado{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.item-mercado:last-child{border-bottom:0}
+.item-mercado .nome-item{font-weight:800}
+.item-mercado .detalhe-item{display:block;color:var(--muted);font-size:.9rem;font-weight:700;margin-top:2px}
+.item-mercado .subtotal{font-weight:900;white-space:nowrap;text-align:right}
+.item-mercado.sem-preco{background:#fff8ec}
+.item-mercado.sem-preco .subtotal{color:#8a5a00;font-size:.9rem}
+.badge.parcial{background:#ffe1a8;color:#5c3a00}
 .busca-online-cta{margin-top:10px}
 </style>
 </head>
@@ -384,11 +401,11 @@ section{padding:22px 0 4px}
     <div id="acompanhados"></div>
   </section>
   <section data-aba="lista" id="sec-lista" class="hidden">
-    <div class="sec-head"><h2>Minha lista de compras</h2><p>Monte a lista tocando em <b>+ Lista</b> nos produtos e veja quanto a compra inteira sai em cada mercado.</p></div>
+    <div class="sec-head"><h2>Minha lista de compras</h2><p>Monte a lista tocando em <b>+ Lista</b> nos produtos. Abaixo, cada mercado aparece separado, com o preço de cada item da sua lista dentro dele.</p></div>
     <div class="lojas-box">
       <div id="lista-itens"></div>
       <div id="lista-totais"></div>
-      <p class="note" style="margin-top:12px">Total calculado só com preço no app dos folhetos válidos. Item sem preço no app ou fora do folheto entra como faltando naquele mercado, sem inventar preço.</p>
+      <p class="note" style="margin-top:12px">Preços são só os do app nos folhetos válidos. Item sem preço no app naquele mercado aparece marcado dentro da seção dele, sem inventar preço. O selo de compra mais barata só aparece em mercado com todos os itens da lista.</p>
       <div class="acoes-card" style="margin-top:12px">
         <a class="btn-acao whats" id="lista-whats" href="#" target="_blank" rel="noopener">Enviar lista no WhatsApp</a>
         <button class="btn-acao" id="lista-limpar" type="button">Limpar lista</button>
@@ -1275,18 +1292,24 @@ document.getElementById('menu-fonte').addEventListener('click',e=>{
   localStorage.setItem('comparador-fonte-grande',ligado?'1':'');
 });
 
-// ---- Lista de compras com total por mercado ----
-// A pessoa monta a lista tocando em "+ Lista" nos cartões. Aqui a
-// gente soma, para cada mercado da comparação, o preço no app de cada
-// item vezes a quantidade. Item sem preço no app naquele mercado entra
-// como "faltando": nunca inventamos preço para fechar a conta. Quem
-// tem menos itens faltando e o menor total é a compra mais barata.
-// Acha os dados de um produto da lista de compras para somar o total por mercado.
+// ---- Lista de compras, mercado por mercado ----
+// A pessoa monta a lista tocando em "+ Lista" nos cartões e ajusta as
+// quantidades com os botões + e -. Embaixo, cada mercado é uma
+// categoria/seção própria: dentro dela vão os itens da lista, um a um,
+// com a quantidade, o preço de cada item naquele mercado e o subtotal.
+// Item sem preço no app naquele mercado continua dentro da seção,
+// marcado como "sem preço no app aqui": nunca inventamos preço para
+// fechar a conta. O selo "compra mais barata" só aparece quando o
+// mercado tem TODOS os itens da lista com preço e é o menor total
+// entre os mercados completos; compra incompleta é marcada como
+// parcial, com quantos itens faltam, sem ser destacada como vencedora.
+// Acha os dados de um produto da lista de compras para somar por mercado.
 function itemDaLista(nome){
   const todos=[...(DADOS?.produtos||[]),...(DADOS?.limpeza_referencias||[])];
   return todos.find(p=>p.nome===nome)||null;
 }
-// Desenha a lista de compras com quantidade e total da compra em cada mercado.
+// Desenha as quantidades e, depois, uma seção para cada mercado com os
+// itens da lista e o preço de cada um dentro daquele mercado.
 function renderLista(){
   const caixa=document.getElementById('lista-itens');
   const totais=document.getElementById('lista-totais');
@@ -1297,31 +1320,68 @@ function renderLista(){
     document.getElementById('lista-whats').href='https://wa.me/?text='+encodeURIComponent('Minha lista de compras está vazia por enquanto.');
     return;
   }
-  caixa.innerHTML=nomes.map(nome=>`<div class="lista-item">
+  // Parte de cima: só ajustar quantidade de cada item da lista.
+  caixa.innerHTML='<h3 style="margin:4px 0 0">Itens e quantidades</h3>'+nomes.map(nome=>`<div class="lista-item">
     <b>${esc(nome)}</b>
-    <span class="qtd"><button type="button" data-lista-menos="${esc(nome)}" aria-label="Diminuir quantidade">−</button><b>${LISTA[nome]}</b><button type="button" data-lista-mais="${esc(nome)}" aria-label="Aumentar quantidade">+</button></span>
+    <span class="qtd"><button type="button" data-lista-menos="${esc(nome)}" aria-label="Diminuir quantidade de ${esc(nome)}">−</button><b>${LISTA[nome]}</b><button type="button" data-lista-mais="${esc(nome)}" aria-label="Aumentar quantidade de ${esc(nome)}">+</button></span>
   </div>`).join('');
-  const lojas=(DADOS?.lojas||[]).map(loja=>{
-    let total=0; const faltam=[];
+  // Para cada mercado, monta a lista item a item com preço e subtotal.
+  const mercados=(DADOS?.lojas||[]).map(loja=>{
+    let total=0; const linhas=[]; const faltam=[];
     for(const nome of nomes){
       const item=itemDaLista(nome);
       const p=item?.precos?.[loja.id];
-      if(p && typeof p.preco==='number') total+=p.preco*LISTA[nome];
-      else faltam.push(nome);
+      const qtd=LISTA[nome];
+      if(p && typeof p.preco==='number'){
+        const subtotal=p.preco*qtd; total+=subtotal;
+        linhas.push({nome,qtd,preco:p.preco,unidade:p.unidade||'',subtotal});
+      }else{
+        faltam.push(nome);
+        linhas.push({nome,qtd,preco:null,unidade:'',subtotal:null});
+      }
     }
-    return {loja,total,faltam};
-  }).filter(l=>l.faltam.length<nomes.length)
-    .sort((a,b)=>(a.faltam.length-b.faltam.length)||(a.total-b.total));
-  const melhor=lojas[0];
-  if(!lojas.length){ totais.innerHTML='<p class="note" style="margin-top:14px">Nenhum mercado da comparação tem preço no app para esses itens nos folhetos de hoje. Escolha seus mercadinhos em <b>Meus mercadinhos</b> ou procure nas lojas online.</p>'; }
-  else totais.innerHTML='<h3 style="margin:18px 0 4px">Quanto sai a compra inteira</h3>'+lojas.map(({loja,total,faltam},i)=>`
-    <div class="total-loja${i===0?' melhor':''}">
-      <div><b>${esc(loja.nome)}</b>${i===0?'<span class="badge">compra mais barata</span>':''}
-      <br><small>${faltam.length?('faltam '+faltam.length+' item(ns) sem preço no app aqui: '+esc(faltam.join(', '))):'tem todos os itens da lista'}</small></div>
-      <div class="valor">${fmt(total)}</div>
-    </div>`).join('');
+    return {loja,total,linhas,faltam,completo:faltam.length===0};
+  }).filter(m=>m.linhas.some(l=>l.preco!==null))
+    // Mercados completos primeiro, do menor total para o maior; depois
+    // os parciais, por menos itens faltando e menor total parcial.
+    .sort((a,b)=>(b.completo-a.completo)||(a.faltam.length-b.faltam.length)||(a.total-b.total));
+  // Só mercado completo pode ser a compra mais barata.
+  const vencedora=mercados.find(m=>m.completo)||null;
+  if(!mercados.length){
+    totais.innerHTML='<p class="note" style="margin-top:14px">Nenhum mercado da comparação tem preço no app para esses itens nos folhetos de hoje. Escolha seus mercadinhos em <b>Meus mercadinhos</b> ou procure nas lojas online.</p>';
+  }else{
+    const aviso=vencedora?'':'<p class="note" style="margin-top:14px"><b>Nenhum mercado tem todos os itens da lista com preço no app hoje.</b> Por isso nenhum recebe o selo de compra mais barata: os totais abaixo são parciais.</p>';
+    totais.innerHTML='<h3 style="margin:20px 0 4px">Sua lista em cada mercado</h3>'+aviso+mercados.map(m=>{
+      const ehVencedora=vencedora && m.loja.id===vencedora.loja.id;
+      const selo=ehVencedora?'<span class="badge">compra mais barata · lista completa</span>'
+        :(m.completo?'<span class="badge">lista completa</span>'
+        :'<span class="badge parcial">compra parcial · faltam '+m.faltam.length+' de '+nomes.length+' itens</span>');
+      const resumo=m.completo?'tem todos os itens da lista com preço no app'
+        :('com preço no app: '+(nomes.length-m.faltam.length)+' de '+nomes.length+' itens');
+      const itensHTML=m.linhas.map(l=>l.preco!==null?`
+        <div class="item-mercado">
+          <div><span class="nome-item">${esc(l.nome)}</span>
+          <span class="detalhe-item">${l.qtd} × ${fmt(l.preco)}${l.unidade?' / '+esc(l.unidade):''}</span></div>
+          <div class="subtotal">${fmt(l.subtotal)}</div>
+        </div>`:`
+        <div class="item-mercado sem-preco">
+          <div><span class="nome-item">${esc(l.nome)}</span>
+          <span class="detalhe-item">${l.qtd} × sem preço no app aqui</span></div>
+          <div class="subtotal">sem preço<br>no app aqui</div>
+        </div>`).join('');
+      return `<section class="mercado-lista${ehVencedora?' melhor':''}" aria-label="Lista no mercado ${esc(m.loja.nome)}">
+        <div class="mercado-cabeca">
+          <div><h3>${esc(m.loja.nome)} ${selo}</h3><small>${resumo}</small></div>
+          <div class="mercado-total">${fmt(m.total)}<small>${m.completo?'total da lista':'total parcial'}</small></div>
+        </div>
+        ${itensHTML}
+      </section>`;
+    }).join('');
+  }
+  // WhatsApp: lista item a item e o mercado vencedor só se for completo.
   const texto='Minha lista de compras:\n'+nomes.map(n=>`- ${LISTA[n]}x ${n}`).join('\n')+
-    (melhor?`\n\nCompra mais barata: ${melhor.loja.nome} — ${fmt(melhor.total)}${melhor.faltam.length?' (faltam '+melhor.faltam.length+' itens sem preço no app)':''}`:'')+
+    (vencedora?`\n\nCompra mais barata com a lista completa: ${vencedora.loja.nome} — ${fmt(vencedora.total)}`
+      :'\n\nNenhum mercado tem todos os itens com preço no app hoje; totais parciais estão no programa.')+
     '\nVi no Comparador de melhores preços de supermercados: https://servidor.tail99836a.ts.net';
   document.getElementById('lista-whats').href='https://wa.me/?text='+encodeURIComponent(texto);
 }
