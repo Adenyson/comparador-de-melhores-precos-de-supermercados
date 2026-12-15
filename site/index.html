@@ -498,7 +498,12 @@ function precosHTML(item){
   const menor=menorPreco(item.precos);
   // Preços ordenados do menor para o maior: a loja mais barata aparece
   // primeiro no cartão; loja sem o produto vai para o fim da lista.
-  const lojasOrdenadas=[...DADOS.lojas].sort((a,b)=>{
+  // Só entram no cartão as lojas ativas na comparação ou que têm preço
+  // deste item. Sem isso, quem ainda não fez cadastro via dezenas de
+  // lojas do catálogo repetidas em cada cartão, poluindo a tela.
+  const lojasOrdenadas=DADOS.lojas
+    .filter(loja=>loja.ativa || typeof item.precos?.[loja.id]?.preco==='number')
+    .sort((a,b)=>{
     const pa=item.precos?.[a.id]?.preco, pb=item.precos?.[b.id]?.preco;
     return (typeof pa==='number'?pa:Infinity)-(typeof pb==='number'?pb:Infinity);
   });
@@ -1041,6 +1046,11 @@ document.addEventListener('click',async e=>{
 // do celular, e volta para o topo da página.
 function mostrarAba(aba){
   document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('hidden',el.dataset.aba!==aba));
+  // O topo verde e o cartão de boas-vindas só aparecem na comparação.
+  // Em Meus mercadinhos e Minha lista, a tela começa direto no assunto,
+  // sem a pessoa precisar rolar para achar onde tocou.
+  document.querySelector('header').classList.toggle('hidden',aba!=='comparar');
+  document.getElementById('inicio').classList.toggle('hidden',aba!=='comparar');
   document.getElementById('aba-btn-comparar').classList.toggle('active',aba==='comparar');
   document.getElementById('aba-btn-mercadinhos').classList.toggle('active',aba==='mercadinhos');
   document.getElementById('aba-btn-lista').classList.toggle('active',aba==='lista');
