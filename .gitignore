@@ -1,0 +1,40 @@
+# Segredos e credenciais — nunca versionar
+.env
+.env.local
+*.env
+senhas*.txt
+senha-*.txt
+admin-token.txt
+*credencial*
+*password*
+
+# Banco de dados e backups
+*.db
+*.sqlite
+*.sqlite3
+backup-antes/
+backups/
+*.dump
+*.sql.gz
+
+# Logs e folhetos baixados
+logs/
+folhetos/
+*.log
+
+# Dados gerados pela varredura (a fonte da verdade é o PostgreSQL)
+site/dados.json
+site/historico.csv
+
+# Imagens baixadas dos folhetos/catálogos (muitas e pesadas;
+# a varredura baixa de novo quando precisa)
+site/img/produtos/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Assinatura Android
+*.keystore
+*.idsig

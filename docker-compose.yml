@@ -1,0 +1,35 @@
+services:
+  comparador-precos:
+    build: .
+    image: comparador-precos:local
+    container_name: comparador-precos
+    restart: unless-stopped
+    mem_limit: 512m
+    env_file:
+      - .env.local
+    environment:
+      TZ: America/Sao_Paulo
+      COMPARADOR_DB_HOST: immich_postgres
+      COMPARADOR_DB_PORT: "5432"
+      COMPARADOR_DB_NAME: comparador
+      COMPARADOR_DB_USER: comparador_app
+    ports:
+      # Página: só localhost; a publicação pública é pelo Tailscale Funnel.
+      - "127.0.0.1:8899:8899"
+      # Ponte para o PostgreSQL (Power BI via túnel SSH): só localhost,
+      # nunca publicada no Funnel nem na rede local.
+      - "127.0.0.1:5433:5433"
+    volumes:
+      - ./site:/app/site
+      - ./logs:/app/logs
+      - ./folhetos:/app/folhetos
+      - ./backup-antes:/app/backup-antes
+      - ./admin-token.txt:/app/admin-token.txt:ro
+      - ./imagens-mapa.json:/app/imagens-mapa.json:ro
+    networks:
+      - servidor_net
+
+networks:
+  servidor_net:
+    external: true
+    name: servidor_servidor_net
