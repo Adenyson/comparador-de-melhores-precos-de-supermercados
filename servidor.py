@@ -773,12 +773,18 @@ class Handler(SimpleHTTPRequestHandler):
                                 minhas = {l[0] for l in cur.fetchall()}
                         finally:
                             conn2.close()
-                        dados["lojas"] = [l for l in dados["lojas"]
-                                          if l["id"] in minhas]
-                        for item in dados["produtos"] + dados["limpeza_referencias"]:
-                            item["precos"] = {
-                                k: v for k, v in item.get("precos", {}).items()
-                                if k in minhas}
+                        dados["lojas"] = [l for l in dados["lojas"] if l["id"] in minhas]  # logado só vê as lojas que ele selecionou
+                        for item in dados["produtos"] + dados["limpeza_referencias"]:  # passa pelos produtos atuais e referências de limpeza
+                            item["precos"] = {k: v for k, v in item.get("precos", {}).items() if k in minhas}  # preço atual só das lojas selecionadas
+                            if item.get("historico"):  # produto atual também carrega o histórico dele
+                                item["historico"] = {k: v for k, v in item["historico"].items() if k in minhas}  # histórico do produto só das lojas selecionadas
+                        historico_filtrado = []  # histórico visível para este usuário, só das lojas dele
+                        for item in dados.get("historico_produtos", []):  # passa por cada produto guardado no histórico
+                            item["precos"] = {k: v for k, v in item.get("precos", {}).items() if k in minhas}  # último preço guardado só das lojas selecionadas
+                            item["historico"] = {k: v for k, v in item.get("historico", {}).items() if k in minhas}  # série do gráfico só das lojas selecionadas
+                            if item["historico"]:  # produto tem histórico em alguma loja selecionada
+                                historico_filtrado.append(item)  # produto entra no histórico visível deste usuário
+                        dados["historico_produtos"] = historico_filtrado  # histórico da tela sem vazar loja não selecionada
                     self._json(dados)
                     return
             except Exception as exc:  # noqa: BLE001
@@ -789,17 +795,18 @@ class Handler(SimpleHTTPRequestHandler):
             if not produto:
                 self._json({"erro": "informe ?produto="}, 400)
                 return
-            try:
-                conn = banco.conectar()
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            "SELECT data, loja, preco_app, sem_preco_app, unidade "
-                            "FROM vw_historico_precos WHERE produto = %s "
-                            "ORDER BY data, loja", (produto,))
-                        linhas = cur.fetchall()
-                finally:
-                    conn.close()
+            try:  # busca o histórico do produto respeitando as lojas do usuário logado
+                usuario = usuario_da_sessao(self)  # quem está logado, quando existe sessão
+                conn = banco.conectar()  # abre a conexão com o banco do histórico
+                try:  # garante fechar a conexão no fim, mesmo com erro
+                    with conn.cursor() as cur:  # abre o cursor da busca do histórico
+                        if usuario:  # logado só vê histórico das lojas que selecionou
+                            cur.execute("SELECT o.data, l.nome, o.preco_app, o.sem_preco_app, o.unidade FROM ofertas o JOIN produtos p ON p.id=o.produto_id JOIN lojas l ON l.id=o.loja_id JOIN usuario_lojas ul ON ul.loja_id=o.loja_id AND ul.usuario_id=%s WHERE p.nome=%s AND o.varredura_id IN (SELECT id FROM varreduras WHERE publicada AND origem LIKE 'historico%%' UNION SELECT MAX(id) FROM varreduras WHERE publicada AND origem NOT LIKE 'historico%%' GROUP BY iniciada_em::date) ORDER BY o.data, l.nome", (usuario["id"], produto))  # histórico do produto só das lojas selecionadas, sem duplicar o dia
+                        else:  # visitante sem login vê o histórico público completo
+                            cur.execute("SELECT data, loja, preco_app, sem_preco_app, unidade FROM vw_historico_precos WHERE produto = %s ORDER BY data, loja", (produto,))  # histórico público do produto, sem duplicar o dia
+                        linhas = cur.fetchall()  # linhas do histórico encontradas
+                finally:  # fecha a conexão aconteça o que acontecer
+                    conn.close()  # fecha a conexão do histórico
             except Exception as exc:  # noqa: BLE001
                 self._json({"erro": f"banco indisponível: {exc}"}, 503)
                 return

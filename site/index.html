@@ -338,6 +338,8 @@ section{padding:22px 0 4px}
     <button class="menu-item aba-btn active" id="aba-btn-comparar" type="button">Comparar preços</button>
     <button class="menu-item aba-btn" id="aba-btn-mercadinhos" type="button">Meus mercadinhos</button>
     <button class="menu-item aba-btn" id="aba-btn-lista" type="button">Minha lista de compras</button>
+    <!-- Histórico em aba própria, sem rolar todos os produtos de hoje. -->
+    <button class="menu-item aba-btn" id="aba-btn-historico" type="button">Histórico de preços</button>
     <button class="menu-item" id="menu-cadastro" type="button">Criar cadastro</button>
     <button class="menu-item" id="menu-entrar" type="button">Entrar</button>
     <a class="menu-item" href="comparador-de-melhores-precos.apk" download>Baixar o aplicativo Android</a>
@@ -347,7 +349,7 @@ section{padding:22px 0 4px}
   <p class="menu-rodape">Versão <span data-versao>4.41</span><br>App criado por Adenyson.<br>Para mais contatos, envie um e-mail para <a href="mailto:adenyson@outlook.com">adenyson@outlook.com</a></p>
 </aside>
 
-<div class="toolbar" data-aba="comparar">
+<div class="toolbar" data-aba="comparar historico">
   <div class="wrap">
     <div class="search">
       <input id="busca" type="search" placeholder="Buscar produto… ex.: arroz, costela, Aurora" aria-label="Buscar produto nos folhetos, catálogo e lojas online">
@@ -403,7 +405,8 @@ section{padding:22px 0 4px}
     <div class="sec-head"><h2>Mercado</h2><p>Todo o resto dos folhetos válidos, agrupado por categoria aqui dentro. <span id="count-mercado"></span></p></div>
     <div id="mercado"></div>
   </section>
-  <section data-aba="comparar" id="sec-historico" data-area="historico">
+  <!-- Área de histórico em aba própria: dias anteriores sem rolar os produtos de hoje. -->
+  <section data-aba="historico" id="sec-historico" class="hidden">
     <div class="sec-head"><h2>Histórico de preços</h2><p>Preços guardados dia após dia, incluindo os de ontem e os folhetos antigos recuperados. Gráfico de linhas: no eixo <b>Y fica o preço em R$</b> e no eixo <b>X fica o dia</b>. Uma linha por loja. <span id="historico-cobertura"></span></p></div>
     <div id="historico-produtos" class="grid">Carregando histórico…</div>
     <div id="acompanhados"></div>
@@ -467,6 +470,8 @@ section{padding:22px 0 4px}
   <button type="button" id="nav-comparar" class="active"><span class="ico" aria-hidden="true">🛒</span>Comparar</button>
   <button type="button" id="nav-mercadinhos"><span class="ico" aria-hidden="true">🏪</span>Mercadinhos</button>
   <button type="button" id="nav-lista"><span class="ico" aria-hidden="true">📝</span>Minha lista</button>
+  <!-- Histórico direto na navegação do celular, sem rolar a comparação. -->
+  <button type="button" id="nav-historico"><span class="ico" aria-hidden="true">📈</span>Histórico</button>
   <button type="button" id="nav-menu"><span class="ico" aria-hidden="true">☰</span>Menu</button>
 </nav>
 <footer>
@@ -592,9 +597,7 @@ function serieMenorDoDia(item){
 // marcados), eixo X é o dia (com datas marcadas), uma linha por loja
 // ligando os pontos, com ponto visível em cada dia medido.
 function graficoLinhasHTML(item){
-  const series=Object.entries(item.historico||{})
-    .map(([lojaId,pontos])=>({lojaId,pontos:[...pontos].sort()}))
-    .filter(s=>s.pontos.length);
+  const series=Object.entries(item.historico||{}).map(([lojaId,pontos])=>{ const porDia={}; for(const [data,preco] of pontos){ if(porDia[data]===undefined || preco<porDia[data]) porDia[data]=preco; } return {lojaId,pontos:Object.entries(porDia).sort()}; }).filter(s=>s.pontos.length); // uma linha por loja, um ponto por dia, sem duplicar o mesmo dia
   const todos=series.flatMap(s=>s.pontos);
   if(!todos.length) return ''; // um dia só: ponto no gráfico, sem linha
   const dias=[...new Set(todos.map(p=>p[0]))].sort();
@@ -652,14 +655,16 @@ function resumoHTML(item){
   if(!serie.length) return '';
   const nomeLoja=id=>(DADOS?.lojas||[]).find(l=>l.id===id)?.nome||id;
   // Escolhe o mercado com o menor preço atual que tenha histórico.
-  let escolha=null;
-  for(const [lojaId,pontos] of Object.entries(item.historico||{})){
-    const ordenados=[...pontos].sort();
-    if(!ordenados.length) continue;
-    const atual=ordenados[ordenados.length-1][1];
-    if(!escolha || atual<escolha.atual)
-      escolha={lojaId,ordenados,atual};
-  }
+  let escolha=null; // mercado escolhido para o veredito, pelo menor preço mais recente
+  for(const [lojaId,pontos] of Object.entries(item.historico||{})){ // passa pelo histórico de cada loja
+    const porDia={}; // menor preço de cada dia nesta loja, sem duplicar o mesmo dia
+    for(const [data,preco] of pontos){ if(porDia[data]===undefined || preco<porDia[data]) porDia[data]=preco; } // guarda o menor preço de cada dia
+    const ordenados=Object.entries(porDia).sort(); // dias medidos em ordem, um preço por dia
+    if(!ordenados.length) continue; // loja sem dia medido não entra no veredito
+    const atual=ordenados[ordenados.length-1][1]; // preço mais recente guardado nesta loja
+    const dataAtual=ordenados[ordenados.length-1][0]; // dia do preço mais recente guardado
+    if(!escolha || atual<escolha.atual) escolha={lojaId,ordenados,atual,dataAtual}; // fica o mercado com menor preço mais recente
+  } // fim da escolha do mercado do veredito
   let classe='sem-base', texto;
   if(!escolha || escolha.ordenados.length<4){
     const dias=escolha?escolha.ordenados.length:0;
@@ -673,7 +678,9 @@ function resumoHTML(item){
     const menorAnterior=Math.min(...anteriores);
     const atual=escolha.atual;
     const variacao=((atual-mediana)/mediana*100).toFixed(0).replace('-','−');
-    const base=`Hoje ${fmt(atual)} no ${esc(nomeLoja(escolha.lojaId))}; preço de costume ${fmt(mediana)} (mediana de ${anteriores.length} dias anteriores, menor ${fmt(menorAnterior)}).`;
+    const dataReferencia=(DADOS?.atualizado_iso||'').slice(0,10); // dia da varredura atual publicada
+    const rotuloAtual=escolha.dataAtual===dataReferencia ? 'Hoje' : 'Último preço guardado em '+escolha.dataAtual.split('-').reverse().join('/'); // preço antigo nunca é chamado de hoje
+    const base=`${rotuloAtual}: ${fmt(atual)} no ${esc(nomeLoja(escolha.lojaId))}; preço de costume ${fmt(mediana)} (mediana de ${anteriores.length} dias anteriores, menor ${fmt(menorAnterior)}).`; // base do veredito com a data certa do preço
     if(atual<=mediana*0.95){
       classe='barato';
       texto=`Promoção de verdade: ${variacao}% vs. o preço de costume. ${base}`;
@@ -1021,7 +1028,7 @@ function aplicarInterruptores(){
   // Sem aba separada: catálogo online aparece junto com o folheto;
   // o interruptor só esconde/mostra as ofertas de catálogo na comparação.
   window.MOSTRAR_ONLINE=online;
-  for(const id of ['sec-misturas','sec-limpeza','sec-mercado','sec-historico']){
+  for(const id of ['sec-misturas','sec-limpeza','sec-mercado']){ // interruptor de mercados físicos não esconde a aba de histórico
     const sec=document.getElementById(id);
     if(sec) sec.style.display=fisicos?'':'none';
   }
@@ -1182,8 +1189,9 @@ async function carregarCatalogo(termo=''){
   }catch(e){ /* catálogo fora do ar não quebra a comparação dos folhetos */ }
 }
 carregarCatalogo();
-document.getElementById('filtros').addEventListener('click',e=>{
-  const b=e.target.closest('.chip'); if(!b) return;
+document.getElementById('filtros').addEventListener('click',e=>{ // clique nos filtros de área da comparação
+  const b=e.target.closest('.chip'); if(!b) return; // só botão de área interessa aqui
+  if(b.dataset.area==='historico'){ mostrarAba('historico'); return; } // histórico é aba própria, abre direto sem rolar produtos
   document.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));
   b.classList.add('active'); areaAtiva=b.dataset.area; render();
 });
@@ -1236,7 +1244,7 @@ document.addEventListener('click',async e=>{
 // do celular, e volta para o topo da página.
 // Troca de tela: comparar, meus mercadinhos, lista de compras ou conta.
 function mostrarAba(aba){
-  document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('hidden',el.dataset.aba!==aba));
+  document.querySelectorAll('[data-aba]').forEach(el=>el.classList.toggle('hidden',!el.dataset.aba.split(' ').includes(aba))); // mostra só a aba escolhida, busca vale em comparar e histórico
   // O topo verde e o cartão de boas-vindas só aparecem na comparação.
   // Em Meus mercadinhos e Minha lista, a tela começa direto no assunto,
   // sem a pessoa precisar rolar para achar onde tocou.
@@ -1244,13 +1252,17 @@ function mostrarAba(aba){
   document.getElementById('inicio').classList.toggle('hidden',aba!=='comparar');
   document.getElementById('aba-btn-comparar').classList.toggle('active',aba==='comparar');
   document.getElementById('aba-btn-mercadinhos').classList.toggle('active',aba==='mercadinhos');
-  document.getElementById('aba-btn-lista').classList.toggle('active',aba==='lista');
-  for(const [id,nome] of [['nav-comparar','comparar'],['nav-mercadinhos','mercadinhos'],['nav-lista','lista']])
+  document.getElementById('aba-btn-lista').classList.toggle('active',aba==='lista'); // marca a aba lista no menu quando ela está aberta
+  document.getElementById('aba-btn-historico').classList.toggle('active',aba==='historico'); // marca a aba histórico no menu quando ela está aberta
+  for(const [id,nome] of [['nav-comparar','comparar'],['nav-mercadinhos','mercadinhos'],['nav-lista','lista'],['nav-historico','historico']]) // botões da navegação do celular, incluindo histórico
     document.getElementById(id).classList.toggle('active',aba===nome);
   if(aba==='lista') renderLista();
   window.scrollTo({top:0,behavior:'smooth'});
 }
-document.getElementById('aba-btn-lista').addEventListener('click',()=>{mostrarAba('lista');fecharMenu();});
+document.getElementById('aba-btn-lista').addEventListener('click',()=>{mostrarAba('lista');fecharMenu();}); // abre a lista de compras pelo menu
+// Abre o histórico direto, sem rolar os produtos de hoje.
+document.getElementById('aba-btn-historico').addEventListener('click',()=>{mostrarAba('historico');fecharMenu();}); // abre a aba de histórico pelo menu
+document.getElementById('nav-historico').addEventListener('click',()=>mostrarAba('historico')); // abre a aba de histórico pela navegação do celular
 document.getElementById('nav-comparar').addEventListener('click',()=>mostrarAba('comparar'));
 document.getElementById('nav-lista').addEventListener('click',()=>mostrarAba('lista'));
 document.getElementById('nav-menu').addEventListener('click',abrirMenu);
