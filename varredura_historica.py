@@ -158,7 +158,7 @@ def texto_rodape(caminhos):
     for caminho in caminhos:
         imagem = Image.open(caminho).convert("RGB")
         largura, altura = imagem.size
-        faixa = imagem.crop((0, int(altura * 0.82), largura, altura))
+        faixa = imagem.crop((0, int(altura * 0.74), largura, altura))
         faixa = faixa.resize((largura * 2, faixa.height * 2))
         temporario = caminho + ".rodape.jpg"
         faixa.save(temporario, "JPEG", quality=92)
@@ -175,10 +175,14 @@ def lojas_atendidas(rede, rodape):
     """Loja entra só com prova no rodapé: cidade dela na lista de lojas
     válidas, ou validade para todo o estado de SP sem ela nas exceções.
     O OCR cola as palavras do rodapé, então a comparação tira os espaços."""
-    compacto = rodape.replace(" ", "")
+    # O OCR do rodapé troca letras por números parecidos (0 por o,
+    # 3 por j, 1 por i): desfaz a troca antes de comparar.
+    compacto = (rodape.replace(" ", "").replace("0", "o")
+                .replace("3", "j").replace("1", "i"))
     atendidas = []
     estadual = ("todasaslojasdoestadodesaopaulo" in compacto
-                or "lojasdoestadodesaopaulo" in compacto)
+                or "lojasdoestadodesaopaulo" in compacto
+                or "estadodesaopaulo" in compacto)
     for loja_id, cidade in REDES[rede]["lojas"].items():
         cidade_compacta = cidade.replace(" ", "")
         if cidade_compacta in compacto:
