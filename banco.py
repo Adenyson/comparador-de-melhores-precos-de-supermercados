@@ -118,6 +118,14 @@ CREATE TABLE IF NOT EXISTS acompanhamentos (
     criado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (usuario_id, nome_norm)
 );
+CREATE TABLE IF NOT EXISTS lista_compras (
+    usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    produto_nome TEXT NOT NULL,
+    nome_norm TEXT NOT NULL,
+    quantidade INTEGER NOT NULL DEFAULT 1 CHECK (quantidade > 0),
+    atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (usuario_id, nome_norm)
+);
 CREATE TABLE IF NOT EXISTS redefinicoes_senha (
     token_hash TEXT PRIMARY KEY,
     usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -282,18 +290,35 @@ def dados_publicados(conn):
         # Produtos da varredura sem nenhuma oferta (ex.: referências de
         # limpeza fora do folheto) entram pelo registro de presença:
         cur.execute(
-            "SELECT p.nome AS produto, o.loja_id, o.data, "
-            "MIN(o.preco_app) AS preco FROM ofertas o "
+            "SELECT p.nome AS produto, p.area, p.categoria, p.imagem, "
+            "o.loja_id, o.data, MIN(o.preco_app) AS preco, "
+            "MAX(o.unidade) AS unidade FROM ofertas o "
             "JOIN produtos p ON p.id = o.produto_id "
-            "JOIN varreduras v ON v.id = o.varredura_id AND " 
+            "JOIN varreduras v ON v.id = o.varredura_id AND "
             "(v.publicada OR v.origem = 'catalogo-online') "
             "WHERE o.preco_app IS NOT NULL "
-            "GROUP BY p.nome, o.loja_id, o.data ORDER BY p.nome, o.data")
+            "GROUP BY p.nome, p.area, p.categoria, p.imagem, o.loja_id, "
+            "o.data ORDER BY p.nome, o.data")
         historico = {}
+        historico_meta = {}
         for linha in cur.fetchall():
             historico.setdefault(linha["produto"], {}).setdefault(
                 linha["loja_id"], []).append(
                 [linha["data"].isoformat(), float(linha["preco"])])
+            historico_meta[linha["produto"]] = {
+                "area": linha["area"], "categoria": linha["categoria"],
+                "imagem": linha["imagem"], "unidade": linha["unidade"]}
+        # Cobertura do histórico por dia: quantos produtos e preços cada
+        # dia guardado tem, para a tela mostrar de quando são os dados.
+        cur.execute(
+            "SELECT o.data, COUNT(DISTINCT o.produto_id) AS produtos, "
+            "COUNT(o.preco_app) AS precos FROM ofertas o "
+            "JOIN varreduras v ON v.id = o.varredura_id AND v.publicada "
+            "GROUP BY o.data ORDER BY o.data")
+        historico_cobertura = [
+            {"data": linha["data"].isoformat(),
+             "produtos": linha["produtos"], "precos": linha["precos"]}
+            for linha in cur.fetchall()]
         cur.execute(
             "SELECT id, nome, endereco, rede, cidade, uf, ativa FROM lojas "
             "ORDER BY criada_em, nome")
@@ -332,20 +357,34 @@ def dados_publicados(conn):
     for nome, item in produtos.items():
         if nome in historico:
             item["historico"] = historico[nome]
-    # Produtos com histórico de verdade (2+ dias) que não estão no folheto
-    # de hoje também aparecem na página, numa área própria de histórico:
-    # sem isso o gráfico existia no banco mas ninguém via na web.
+    # Todo produto com preço guardado de dia anterior aparece na área de
+    # histórico, mesmo que só tenha um dia medido: antes só entrava quem
+    # tinha 2+ dias, e os dados de ontem sumiam da tela quando a varredura
+    # de hoje publicava nomes lidos de outro jeito. O preço do cartão do
+    # histórico é o último preço guardado de cada loja, com a data dele,
+    # nunca como se fosse preço de hoje.
+    data_atual = varredura["iniciada_em"].date().isoformat()
     historico_produtos = []
     for nome, por_loja in historico.items():
         dias = sorted({d for pontos in por_loja.values() for d, _ in pontos})
-        if len(dias) >= 2:
-            historico_produtos.append({
-                "nome": nome,
-                "historico": por_loja,
-                "precos": {loja_id: None for loja_id in por_loja},
-                "ultimo_dia": dias[-1],
-            })
-    historico_produtos.sort(key=lambda i: i["nome"])
+        if len(dias) >= 2 or dias[0] < data_atual:
+            meta = historico_meta.get(nome, {})
+            precos = {}
+            for loja_id, pontos in por_loja.items():
+                ultimo = sorted(pontos)[-1]
+                precos[loja_id] = {"preco": ultimo[1], "data": ultimo[0],
+                                   "unidade": meta.get("unidade")}
+            item_hist = {
+                "nome": nome, "area": meta.get("area"),
+                "categoria": meta.get("categoria"),
+                "historico": por_loja, "precos": precos,
+                "primeiro_dia": dias[0], "ultimo_dia": dias[-1],
+            }
+            if meta.get("imagem"):
+                item_hist["imagem"] = meta["imagem"]
+            historico_produtos.append(item_hist)
+    historico_produtos.sort(
+        key=lambda i: (i["ultimo_dia"], i["nome"]), reverse=True)
     lista = list(produtos.values())
     limpeza = [p for p in lista if p.get("area") == "limpeza"]
     demais = [p for p in lista if p.get("area") != "limpeza"]
@@ -368,6 +407,7 @@ def dados_publicados(conn):
         "limpeza_referencias": limpeza,
         "produtos": demais,
         "historico_produtos": historico_produtos,
+        "historico_cobertura": historico_cobertura,
     }
 
 

@@ -404,7 +404,7 @@ section{padding:22px 0 4px}
     <div id="mercado"></div>
   </section>
   <section data-aba="comparar" id="sec-historico" data-area="historico">
-    <div class="sec-head"><h2>Histórico de preços</h2><p>Gráfico de linhas de cada produto com histórico: no eixo <b>Y fica o preço em R$</b> e no eixo <b>X fica o dia</b>. Uma linha por loja.</p></div>
+    <div class="sec-head"><h2>Histórico de preços</h2><p>Preços guardados dia após dia, incluindo os de ontem e os folhetos antigos recuperados. Gráfico de linhas: no eixo <b>Y fica o preço em R$</b> e no eixo <b>X fica o dia</b>. Uma linha por loja. <span id="historico-cobertura"></span></p></div>
     <div id="historico-produtos" class="grid">Carregando histórico…</div>
     <div id="acompanhados"></div>
   </section>
@@ -596,7 +596,7 @@ function graficoLinhasHTML(item){
     .map(([lojaId,pontos])=>({lojaId,pontos:[...pontos].sort()}))
     .filter(s=>s.pontos.length);
   const todos=series.flatMap(s=>s.pontos);
-  if(todos.length<2) return '';
+  if(!todos.length) return ''; // um dia só: ponto no gráfico, sem linha
   const dias=[...new Set(todos.map(p=>p[0]))].sort();
   const precos=todos.map(p=>p[1]);
   let min=Math.min(...precos), max=Math.max(...precos);
@@ -826,6 +826,19 @@ function cardHTML(item){
     </div>
   </article>`;
 }
+// Cartão da área de histórico: último preço guardado de cada loja com a
+// data dele (ontem continua consultável) e o gráfico Y=preço, X=dia.
+function historicoCardHTML(item){
+  const fmtData=d=>d?d.split('-').reverse().join('/'):'';
+  const linhas=Object.entries(item.precos||{})
+    .filter(([,p])=>p&&typeof p.preco==='number')
+    .sort((a,b)=>a[1].preco-b[1].preco)
+    .map(([lojaId,p])=>{
+      const loja=(DADOS.lojas||[]).find(l=>l.id===lojaId);
+      return `<div class="price"><div class="store">${esc(loja?loja.nome:lojaId)}<small>último preço guardado em ${fmtData(p.data)}</small></div><div class="value">${fmt(p.preco)}<small>no app${p.unidade?' · '+esc(p.unidade):''}</small></div></div>`;
+    }).join('');
+  return `<article class="card" data-nome="${esc(item.nome.toLowerCase())}">${thumbHTML(item)}<div class="body"><h3 class="name">${esc(item.nome)}</h3><div class="tags"><span class="tag valid">guardado de ${fmtData(item.primeiro_dia)} a ${fmtData(item.ultimo_dia)}</span></div><div class="prices">${linhas}</div>${resumoHTML(item)}</div></article>`;
+}
 // Desenha a tela de comparação inteira a partir dos dados, filtros e busca atuais.
 function render(){
   if(!DADOS) return;
@@ -854,13 +867,22 @@ function render(){
     ? mcats.map(c=>{const lista=mercado.filter(p=>(p.categoria||'Outros')===c);const html=agruparHTML(lista,termo);return html?`<h3 class="cat">${c} (${lista.length})</h3><div class="grid">${html}</div>`:'';}).join('')
     : '<div class="empty">Ainda sem produtos de mercado nesta varredura dos folhetos. Assim que a próxima conferência completa rodar, eles aparecem aqui por categoria.</div>';
 
-  // Área de histórico: produtos com 2+ dias medidos, gráfico visível
-  // direto no cartão, sem precisar clicar em nada.
+  // Área de histórico: todo produto com preço guardado de dia anterior
+  // (ontem inclusive), gráfico visível direto no cartão. A tela mostra
+  // os 120 mais recentes por vez para não travar o celular; a busca
+  // encontra qualquer produto guardado.
   const hist=(DADOS.historico_produtos||[]).filter(ok);
   const caixaHist=document.getElementById('historico-produtos');
+  const cobertura=document.getElementById('historico-cobertura');
+  if(cobertura && (DADOS.historico_cobertura||[]).length){
+    const dias=DADOS.historico_cobertura;
+    const fmtD=d=>d.split('-').reverse().join('/');
+    cobertura.textContent=`Dias guardados: ${dias.map(d=>fmtD(d.data)+' ('+d.produtos+' produtos)').join(' · ')}.`;
+  }
   if(caixaHist) caixaHist.innerHTML = hist.length
-    ? hist.map(item=>`<article class="card" data-nome="${esc(item.nome.toLowerCase())}"><div class="body"><h3 class="name">${esc(item.nome)}</h3>${resumoHTML(item)}</div></article>`).join('')
-    : '<div class="empty">Ainda sem histórico de dois dias ou mais. Ele aparece aqui conforme as varreduras diárias forem guardando os preços.</div>';
+    ? hist.slice(0,120).map(historicoCardHTML).join('')
+      +(hist.length>120?`<div class="empty">Mostrando 120 de ${hist.length} produtos guardados. Use a busca acima para encontrar qualquer um, inclusive os de ontem.</div>`:'')
+    : '<div class="empty">Ainda sem preço guardado de dia anterior. Ele aparece aqui conforme as varreduras diárias forem guardando os preços.</div>';
 
   const totM=(DADOS.produtos||[]).filter(p=>p.area==='misturas').length;
   const totMerc=(DADOS.produtos||[]).filter(p=>p.area==='mercado').length;
@@ -878,7 +900,7 @@ async function carregarDados(){
   const r=await fetch('dados.json?v='+Date.now(),{cache:'no-store'});
   if(!r.ok) throw new Error('HTTP '+r.status);
   DADOS=await r.json();
-  document.getElementById('atualizado').textContent='Dados de '+DADOS.atualizado_em;
+  document.getElementById('atualizado').textContent='Preços atuais de '+DADOS.atualizado_em+' · dias anteriores na área Histórico';
   document.getElementById('nota').textContent=DADOS.nota||'';
   render();
   carregarCatalogo();  // catálogo entra junto, depois dos dados do folheto
