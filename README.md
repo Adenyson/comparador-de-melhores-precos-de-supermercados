@@ -8,7 +8,7 @@ Todo dia o programa lê os folhetos e as ofertas das lojas escolhidas,
 compara o preço no aplicativo de cada produto e mostra, numa página
 simples no celular e no computador, onde está mais barato.
 
-[![Versão](https://img.shields.io/badge/vers%C3%A3o-4.41-1565c0)](#-o-que-o-programa-faz)
+[![Versão](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FAdenyson%2Fcomparador-de-melhores-precos-de-supermercados%2Fmain%2Fsite%2Fversao.json&query=%24.versao&label=vers%C3%A3o&color=1565c0)](#-versão-automática)
 [![Varredura diária](https://img.shields.io/badge/varredura-di%C3%A1ria%2009h35-2e7d32)](#-como-funciona)
 [![Histórico](https://img.shields.io/badge/hist%C3%B3rico-PostgreSQL-336791)](#-hist%C3%B3rico-de-pre%C3%A7os)
 [![Preço inventado](https://img.shields.io/badge/pre%C3%A7o%20inventado-nunca-c62828)](#-regras-da-casa)
@@ -190,6 +190,23 @@ Todo o código é comentado em português, para estudo.
   **Mercado** com todo o resto — sem abas novas.
 - **Frete nunca é somado por chute** em preço online: sem confirmação,
   aparece “frete a conferir”.
+
+## 🔢 Versão automática
+
+A versão é **fase.commits** e ninguém edita número na mão:
+
+- **Fase** (antes do ponto): fica em `versao-fase.txt` e só muda quando o
+  programa entra numa fase grande nova.
+- **Commits** (depois do ponto): total de commits do repositório,
+  calculado sozinho por `versao.py` — `git rev-list --count HEAD` num
+  clone, ou a API pública do GitHub onde não há `.git` (servidor).
+
+A página lê `/versao.json` do servidor, o APK (`android/gerar-apk.sh`)
+usa `versionCode = commits` e `versionName = fase.commits`, e o selo
+acima lê `site/versao.json`, gravado por
+`python3 versao.py --gravar --proximo-commit` antes de commitar
+(contando o commit que vai entrar). Página, servidor e APK calculam
+ao vivo e não dependem desse arquivo.
 
 ## ⚠️ Limitações conhecidas
 

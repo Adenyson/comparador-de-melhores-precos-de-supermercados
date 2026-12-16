@@ -344,7 +344,7 @@ section{padding:22px 0 4px}
     <button class="menu-item hidden" id="menu-sair" type="button">Sair da conta</button>
     <button class="menu-item" id="menu-fonte" type="button" aria-pressed="false">Letra maior: desligado</button>
   </nav>
-  <p class="menu-rodape">Versão 4.41<br>App criado por Adenyson.<br>Para mais contatos, envie um e-mail para <a href="mailto:adenyson@outlook.com">adenyson@outlook.com</a></p>
+  <p class="menu-rodape">Versão <span data-versao>4.41</span><br>App criado por Adenyson.<br>Para mais contatos, envie um e-mail para <a href="mailto:adenyson@outlook.com">adenyson@outlook.com</a></p>
 </aside>
 
 <div class="toolbar" data-aba="comparar">
@@ -472,7 +472,7 @@ section{padding:22px 0 4px}
 <footer>
   <div class="wrap">
     <p id="nota"></p>
-    <p><b>Versão 4.41 — App criado por Adenyson. Para mais contatos, envie um e-mail para adenyson@outlook.com</b></p>
+    <p><b>Versão <span data-versao>4.41</span> — App criado por Adenyson. Para mais contatos, envie um e-mail para adenyson@outlook.com</b></p>
     <p>Imagens ilustrativas dos produtos. Preços dos folhetos válidos das lojas, considerando apenas o preço no app como o preço pago. Item fora do folheto ou sem preço no app aparece indicado, sem substituição.</p>
   </div>
 </footer>
@@ -1419,6 +1419,12 @@ document.getElementById('lista-limpar').addEventListener('click',()=>{
 });
 
 if(localStorage.getItem('comparador-fonte-grande')){document.body.classList.add('fonte-grande');const bf=document.getElementById('menu-fonte');bf.setAttribute('aria-pressed','true');bf.textContent='Letra maior: ligado';}
+</script>
+<script>
+// Versão automática: fase.commits, calculada pelo servidor em /versao.json
+fetch('/versao.json').then(r=>r.json()).then(d=>{
+  document.querySelectorAll('[data-versao]').forEach(e=>e.textContent=d.versao);
+}).catch(()=>{});
 </script>
 </body>
 </html>

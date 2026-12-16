@@ -30,10 +30,26 @@ SITE = os.path.join(BASE, "site")
 sys.path.insert(0, BASE)
 import banco  # noqa: E402
 import online  # noqa: E402
+import versao  # noqa: E402
 
 INTERVALO_MINIMO = 600  # segundos entre varreduras pelo botão
 _estado = {"rodando": False, "ultima": 0, "resultado": None, "erro": None}
 TOKEN_ADMIN_PATH = os.path.join(BASE, "admin-token.txt")
+_versao_cache = {"quando": 0, "dados": None}
+
+
+def versao_atual():
+    """Versão automática fase.commits, com cache de 1 hora."""
+    agora = time.time()
+    if _versao_cache["dados"] and agora - _versao_cache["quando"] < 3600:
+        return _versao_cache["dados"]
+    try:
+        dados = versao.dados()
+    except Exception:  # noqa: BLE001 - sem rede, usa o último arquivo gravado
+        with open(os.path.join(SITE, "versao.json"), encoding="utf-8") as f:
+            dados = json.load(f)
+    _versao_cache.update(quando=agora, dados=dados)
+    return dados
 
 
 # Confere se quem chamou apresentou o token de administrador guardado só no servidor.
@@ -557,7 +573,9 @@ class Handler(SimpleHTTPRequestHandler):
     # Entrega a página e as consultas: dados publicados, lojas, quem sou eu, histórico do produto, CSV, catálogo online e busca online.
     def do_GET(self):
         rota = urlparse(self.path)
-        if rota.path == "/eu":
+        if rota.path == "/versao.json":
+            self._json(versao_atual())
+        elif rota.path == "/eu":
             usuario = usuario_da_sessao(self)
             if not usuario:
                 self._json({"logado": False})

@@ -9,6 +9,10 @@ SDK="${ANDROID_SDK_ROOT:-/tmp/android-sdk}"
 BT="$SDK/build-tools/34.0.0"
 ANDROID_JAR="$SDK/platforms/android-34/android.jar"
 SAIDA="${1:-comparador-de-melhores-precos.apk}"
+# Versão automática: fase (versao-fase.txt) . total de commits (versao.py)
+COMMITS="$(python3 ../versao.py --commits)"
+VERSAO="$(python3 ../versao.py | python3 -c 'import json,sys; print(json.load(sys.stdin)["versao"])')"
+echo "Gerando APK versão $VERSAO (versionCode $COMMITS)"
 BUILD="$(mktemp -d)"
 trap 'rm -rf "$BUILD"' EXIT
 
@@ -16,7 +20,7 @@ trap 'rm -rf "$BUILD"' EXIT
 "$BT/aapt2" link -o "$BUILD/base.apk" -I "$ANDROID_JAR" \
   --manifest app/src/main/AndroidManifest.xml "$BUILD/res.zip" \
   --min-sdk-version 24 --target-sdk-version 34 \
-  --version-code 41 --version-name 4.41
+  --version-code "$COMMITS" --version-name "$VERSAO"
 mkdir -p "$BUILD/classes"
 javac -source 17 -target 17 -cp "$ANDROID_JAR" -d "$BUILD/classes" \
   app/src/main/java/br/com/adenyson/comparador/MainActivity.java
