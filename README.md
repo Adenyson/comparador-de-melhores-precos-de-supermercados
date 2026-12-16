@@ -45,8 +45,11 @@ com um toque em **Lojas da sua região** na página. "Todos" aqui é o
 catálogo verificável encontrado em fontes públicas (nome/endereço
 confirmados); mercadinho sem presença online confirmável não entra
 inventado, mas pode ser adicionado manualmente a qualquer momento.
-Loja sem folheto online legível fica marcada como tal e não ganha preço
-inventado.
+Loja nova só entra no catálogo se tiver folheto ou outra fonte de
+preços que a varredura consiga buscar (página de folhetos, catálogo
+online ou Instagram de ofertas lido pelo adaptador). Sem fonte
+buscável, não cadastrar: loja sem o que buscar não faz sentido no
+aplicativo, e nenhum preço é inventado para ela.
 
 ### Adicionar uma loja de outra cidade ou rede
 
