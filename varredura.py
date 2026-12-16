@@ -875,6 +875,14 @@ def coletar_atacadao(loja, hoje):
     log(f"{loja['nome']}: {len(folhetos)} folhetos")
     encontrados = {}
     for folheto in folhetos:
+        # Regra: a varredura comum só lê folheto válido HOJE.
+        # Folheto vencido ou que ainda vai começar fica fora.
+        inicio = (folheto.get("startsAt") or "")[:10]
+        fim_dia = (folheto.get("endsAt") or "")[:10]
+        if inicio and inicio > str(hoje):
+            continue
+        if fim_dia and fim_dia < str(hoje):
+            continue
         url = folheto.get("documentUrl")
         if not url:
             continue
@@ -976,7 +984,9 @@ def coletar_loja_cadastrada(loja, hoje):
     return coletar_generico(loja, hoje)
 
 
-# Varredura completa: coleta todas as lojas ativas, grava no banco com histórico e só publica se a extração veio boa.
+# Varredura comum: só folhetos válidos do dia, em todas as lojas ativas.
+# Histórico antigo é carga única no banco, fora desta varredura.
+# Grava no banco e só publica se a extração veio boa.
 def varredura(origem="manual"):
     hoje = datetime.date.today()
     log(f"=== Varredura {hoje} (origem: {origem}) ===")

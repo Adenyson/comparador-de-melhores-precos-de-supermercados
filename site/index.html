@@ -637,28 +637,61 @@ function graficoLinhasHTML(item){
   return `<div class="grafico-historico">${svg}<div class="legenda">${legenda}</div></div>`;
 }
 
-// Mini resumo abaixo do preço: gráfico de linha do histórico e veredito barato, normal ou caro.
+// Veredito promoção ou marketing, pelo histórico real do banco:
+// compara o preço no app de hoje com os dias anteriores do MESMO
+// produto no MESMO mercado. Regra, em português simples:
+//  - Promoção de verdade: hoje está pelo menos 5% abaixo do preço
+//    de costume (mediana dos dias anteriores).
+//  - Preço normal: hoje está perto do preço de costume.
+//  - Só marketing: está no folheto como oferta, mas hoje não está
+//    abaixo do preço de costume (igual ou mais caro que o costume).
+// Sem pelo menos 3 dias anteriores no mesmo mercado, não inventa
+// veredito: diz que ainda está juntando histórico.
 function resumoHTML(item){
   const serie=serieMenorDoDia(item);
   if(!serie.length) return '';
-  const atual=serie[serie.length-1].preco;
-  const anteriores=serie.slice(0,-1).map(p=>p.preco);
+  const nomeLoja=id=>(DADOS?.lojas||[]).find(l=>l.id===id)?.nome||id;
+  // Escolhe o mercado com o menor preço atual que tenha histórico.
+  let escolha=null;
+  for(const [lojaId,pontos] of Object.entries(item.historico||{})){
+    const ordenados=[...pontos].sort();
+    if(!ordenados.length) continue;
+    const atual=ordenados[ordenados.length-1][1];
+    if(!escolha || atual<escolha.atual)
+      escolha={lojaId,ordenados,atual};
+  }
   let classe='sem-base', texto;
-  if(anteriores.length<3){
-    texto='Histórico começando — ainda sem base para dizer se está barato.';
+  if(!escolha || escolha.ordenados.length<4){
+    const dias=escolha?escolha.ordenados.length:0;
+    texto=`Ainda juntando histórico (${dias} dia${dias===1?'':'s'} medido${dias===1?'':'s'}): sem base para dizer se é promoção ou só marketing.`;
   }else{
+    const anteriores=escolha.ordenados.slice(0,-1).map(p=>p[1]);
     const ordenados=[...anteriores].sort((a,b)=>a-b);
-    const mediana=ordenados[Math.floor(ordenados.length/2)];
+    const meio=Math.floor(ordenados.length/2);
+    const mediana=ordenados.length%2?ordenados[meio]
+      :(ordenados[meio-1]+ordenados[meio])/2;
     const menorAnterior=Math.min(...anteriores);
+    const atual=escolha.atual;
     const variacao=((atual-mediana)/mediana*100).toFixed(0).replace('-','−');
-    if(atual<=menorAnterior){ classe='barato'; texto=`Barato de verdade: menor preço dos últimos ${serie.length} dias (${variacao}% vs. o preço de costume).`; }
-    else if(atual<=mediana*0.95){ classe='barato'; texto=`Está barato: ${variacao}% abaixo do preço de costume.`; }
-    else if(atual<=mediana*1.05){ classe='normal'; texto=`Preço normal: perto do que costuma custar (${variacao}%).`; }
-    else { classe='caro'; texto=`Caro: ${variacao}% acima do que costuma custar.`; }
+    const base=`Hoje ${fmt(atual)} no ${esc(nomeLoja(escolha.lojaId))}; preço de costume ${fmt(mediana)} (mediana de ${anteriores.length} dias anteriores, menor ${fmt(menorAnterior)}).`;
+    if(atual<=mediana*0.95){
+      classe='barato';
+      texto=`Promoção de verdade: ${variacao}% vs. o preço de costume. ${base}`;
+    }else if(atual<mediana*0.995){
+      classe='normal';
+      texto=`Preço normal: só um pouco abaixo do costume (${variacao}%). ${base}`;
+    }else if(atual<=mediana*1.05){
+      classe='caro';
+      texto=`Só marketing: está como oferta, mas não está abaixo do preço de costume (${variacao}%). ${base}`;
+    }else{
+      classe='caro';
+      texto=`Só marketing, e caro: ${variacao}% acima do preço de costume. ${base}`;
+    }
   }
   const grafico=graficoLinhasHTML(item);
   const fmtData=d=>d.split('-').reverse().slice(0,2).join('/');
-  return `<div class="resumo"><div class="veredito ${classe}">${texto}</div>${grafico}<div class="legenda">Preço no app por dia · ${fmtData(serie[0].data)} a ${fmtData(serie[serie.length-1].data)} · último ${fmt(atual)}</div></div>`;
+  const regra='<div class="legenda">Como eu julgo: promoção de verdade é pelo menos 5% abaixo do preço de costume (mediana dos dias anteriores no mesmo mercado); se está como oferta mas não está abaixo do costume, é só marketing.</div>';
+  return `<div class="resumo"><div class="veredito ${classe}">${texto}</div>${grafico}${regra}<div class="legenda">Preço no app por dia · ${fmtData(serie[0].data)} a ${fmtData(serie[serie.length-1].data)}</div></div>`;
 }
 
 /* Agrupamento de equivalentes: mesmo tipo e mesma quantidade, mudando só a marca. */

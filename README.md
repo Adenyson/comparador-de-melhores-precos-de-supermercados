@@ -51,9 +51,15 @@ Catálogo online ───────┘   (OCR +        (histórico)   (compar
 
 1. **Varredura diária às 09:35** (America/Sao_Paulo) no servidor, e a
    qualquer momento pelo botão **Forçar atualização** da página.
-2. **Folhetos**: baixa as páginas válidas do dia, lê com OCR (Tesseract
-   em português), extrai produtos e preços no app, classifica e busca a
+2. **Folhetos do dia**: a varredura comum lê **apenas os folhetos
+   válidos do dia atual** — sem período e sem folheto vencido. Baixa as
+   páginas, lê com OCR de IA leve (RapidOCR, só processador; Tesseract
+   como reserva), extrai produtos e preços no app, classifica e busca a
    foto oficial do produto ou recorta a do próprio folheto.
+   A fonte de cada loja é **dinâmica**: página de ofertas e identificador
+   da loja na rede vêm do cadastro no banco (`fontes_lojas.py` descobre e
+   salva ao adicionar a loja), então um Assaí ou Atacadão novo já varre
+   sem editar código.
 3. **Instagram** (`instagram_ofertas.py`): lê os posts recentes do
    perfil de ofertas da loja, extrai produto e preço da legenda e do
    texto da imagem (OCR/visão) e grava com a fonte identificada —
@@ -111,6 +117,22 @@ verdade e o `dados.json` da página é gerado dele.
 | `produtos` | Cada produto já visto, com área, categoria e foto |
 | `varreduras` | Cada execução: quando, origem, status, publicada ou não |
 | `ofertas` | O histórico: produto × loja × dia, preço, unidade, validade, fonte |
+
+Os preços dos dias anteriores aparecem na área **Histórico** da página,
+com gráfico de linha (eixo Y = preço em R$, eixo X = dia, uma linha por
+mercado) e a data de cada preço guardado. Em 16/12/2026 o banco foi
+populado uma única vez, por fora da varredura comum, com os folhetos
+arquivados dos dois meses anteriores que provaram no rodapé valer para
+as lojas cadastradas — é carga de dados, não funcionalidade do programa:
+a varredura do dia a dia continua lendo só os folhetos do dia.
+
+**Promoção ou só marketing?** Cada produto com histórico mostra o
+veredito comparando o preço no app de hoje com os dias anteriores do
+mesmo produto no mesmo mercado: promoção de verdade é pelo menos 5%
+abaixo do preço de costume (mediana dos dias anteriores); perto do
+costume é preço normal; como oferta mas sem estar abaixo do costume é
+só marketing. Sem pelo menos 3 dias anteriores, a página diz que ainda
+está juntando histórico, sem inventar veredito.
 
 Views prontas para análise (inclusive no Power BI):
 `vw_historico_precos`, `vw_menor_preco`, `vw_variacao_precos` e
