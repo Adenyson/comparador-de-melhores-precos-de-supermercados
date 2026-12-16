@@ -132,18 +132,51 @@ CREATE TABLE IF NOT EXISTS redefinicoes_senha (
     expira_em TIMESTAMPTZ NOT NULL,
     usada_em TIMESTAMPTZ
 );
+CREATE TABLE IF NOT EXISTS folhetos_registro ( -- registro de cada folheto baixado, com arquivo e resumo do conteúdo
+    id SERIAL PRIMARY KEY, -- identificador interno do registro do folheto
+    loja_id TEXT REFERENCES lojas(id), -- loja dona do folheto, quando conhecida
+    url TEXT, -- endereço de onde o folheto foi baixado
+    arquivo TEXT, -- nome do arquivo guardado no servidor
+    sha256 TEXT, -- resumo do conteúdo, para reconhecer folheto repetido
+    validade_inicio DATE, -- primeiro dia de validade do folheto
+    validade_fim DATE, -- último dia de validade do folheto
+    baixado_em TIMESTAMPTZ NOT NULL DEFAULT now(), -- quando o folheto foi baixado
+    UNIQUE (arquivo, sha256) -- mesmo arquivo com mesmo conteúdo entra uma vez só
+); -- fim da tabela de registro de folhetos
+CREATE TABLE IF NOT EXISTS cache_ocr_pagina ( -- leitura guardada de cada página, para não reler o mesmo folheto
+    sha256 TEXT PRIMARY KEY, -- resumo do conteúdo da página, chave da leitura guardada
+    itens JSONB NOT NULL DEFAULT '[]'::jsonb, -- itens lidos da página (nome, preço, posição)
+    lido_em TIMESTAMPTZ NOT NULL DEFAULT now() -- quando a página foi lida pela primeira vez
+); -- fim da tabela de leitura guardada
+CREATE TABLE IF NOT EXISTS carga_historica_registro ( -- decisão guardada de cada folheto antigo já conferido
+    rede TEXT NOT NULL, -- rede do folheto antigo conferido
+    folheto_id TEXT NOT NULL, -- identificador do folheto no arquivo de encartes
+    resultado TEXT NOT NULL, -- o que foi decidido: importado, já importado ou não atribuível
+    lojas JSONB NOT NULL DEFAULT '[]'::jsonb, -- lojas provadas pelo rodapé do folheto
+    itens INTEGER NOT NULL DEFAULT 0, -- quantos itens entraram no banco
+    conferido_em TIMESTAMPTZ NOT NULL DEFAULT now(), -- quando a decisão foi tomada
+    PRIMARY KEY (rede, folheto_id) -- cada folheto antigo é conferido uma vez só
+); -- fim da tabela da carga histórica
 CREATE INDEX IF NOT EXISTS idx_ofertas_data ON ofertas (data);
 CREATE INDEX IF NOT EXISTS idx_ofertas_produto ON ofertas (produto_id, data);
 CREATE INDEX IF NOT EXISTS idx_ofertas_loja ON ofertas (loja_id, data);
 
-CREATE OR REPLACE VIEW vw_historico_precos AS
-SELECT o.data, p.nome AS produto, p.area, p.categoria, l.nome AS loja,
-       o.preco_app, o.sem_preco_app, o.unidade, o.por_kg, o.por_litro,
-       o.validade_inicio, o.validade_fim, o.nota
-FROM ofertas o
-JOIN produtos p ON p.id = o.produto_id
-JOIN lojas l ON l.id = o.loja_id
-JOIN varreduras v ON v.id = o.varredura_id AND v.publicada;
+CREATE OR REPLACE VIEW vw_historico_precos AS -- histórico sem duplicar o mesmo dia
+WITH validas AS ( -- varreduras que valem para o histórico, uma do dia por vez
+    SELECT id FROM varreduras -- começa pelas varreduras publicadas
+    WHERE publicada AND origem LIKE 'historico%' -- folheto antigo importado sempre vale
+    UNION -- junta com a varredura comum mais recente de cada dia
+    SELECT MAX(id) FROM varreduras -- só a última varredura publicada do dia conta
+    WHERE publicada AND origem NOT LIKE 'historico%' -- varredura comum do dia, sem o histórico
+    GROUP BY iniciada_em::date -- agrupando por dia para não duplicar preço
+) -- fim das varreduras válidas do histórico
+SELECT o.data, p.nome AS produto, p.area, p.categoria, l.nome AS loja, -- dia, produto e loja do preço
+       o.preco_app, o.sem_preco_app, o.unidade, o.por_kg, o.por_litro, -- preço no app e valores por quilo/litro
+       o.validade_inicio, o.validade_fim, o.nota -- validade do folheto e observação do preço
+FROM ofertas o -- preços gravados de cada varredura
+JOIN produtos p ON p.id = o.produto_id -- nome e área do produto
+JOIN lojas l ON l.id = o.loja_id -- nome da loja do preço
+JOIN validas v ON v.id = o.varredura_id; -- só varredura válida, sem duplicar o dia
 
 CREATE OR REPLACE VIEW vw_menor_preco AS
 SELECT produto, area, categoria, loja, MIN(preco_app) AS menor_preco_app,
@@ -223,48 +256,44 @@ def produto_id(conn, nome, area, categoria, imagem, data):
         return cur.fetchone()[0]
 
 
-# Grava uma varredura inteira no banco: produtos, ofertas por loja e registro da varredura. Só publica para a página se a extração veio boa.
-def gravar_varredura(conn, produtos, origem, detalhes, publicar):
-    """produtos: lista de dicts no formato do dados.json (nome, area, categoria,
-    imagem, validade, nota, precos{loja: {preco, unidade, por_kg, por_litro,
-    sem_preco_app} ou None}). Retorna o id da varredura."""
-    import datetime
+# Grava vários produtos de uma vez só (em lote), devolvendo o identificador de cada um pelo nome padronizado.
+def produtos_em_lote(cur, produtos, data):  # grava os produtos em lote e devolve nome padronizado -> identificador
+    unicos = {}  # guarda um produto por nome padronizado, sem repetir na mesma gravação
+    for item in produtos:  # passa por cada produto da lista recebida
+        unicos.setdefault(normalizar(item["nome"]), item)  # primeiro produto de cada nome fica valendo
+    linhas = [(item["nome"], nome_norm, item.get("area", "mercado"), item.get("categoria"), item.get("imagem"), data, data) for nome_norm, item in unicos.items()]  # monta as linhas dos produtos para gravar de uma vez
+    if not linhas:  # lista vazia não grava nada
+        return {}  # devolve mapa vazio quando não há produto
+    gravados = psycopg2.extras.execute_values(cur, "INSERT INTO produtos (nome, nome_norm, area, categoria, imagem, primeira_vez, ultima_vez) VALUES %s ON CONFLICT (nome_norm) DO UPDATE SET area=EXCLUDED.area, categoria=COALESCE(EXCLUDED.categoria, produtos.categoria), imagem=COALESCE(EXCLUDED.imagem, produtos.imagem), ultima_vez=GREATEST(produtos.ultima_vez, EXCLUDED.ultima_vez) RETURNING nome_norm, id", linhas, fetch=True)  # grava todos os produtos numa consulta só e recebe os identificadores
+    return dict(gravados)  # devolve o mapa de nome padronizado para identificador
 
-    hoje = datetime.date.today()
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO varreduras (origem, status, publicada, total_produtos, detalhes) "
-            "VALUES (%s,%s,%s,%s,%s) RETURNING id",
-            (origem, "concluida", publicar, len(produtos),
-             psycopg2.extras.Json(detalhes or {})),
-        )
-        varredura_id = cur.fetchone()[0]
-    for item in produtos:
-        pid = produto_id(conn, item["nome"], item.get("area", "mercado"),
-                         item.get("categoria"), item.get("imagem"), hoje)
-        for loja_id, preco in (item.get("precos") or {}).items():
-            if preco is None:
-                continue
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO ofertas (varredura_id, produto_id, loja_id, data,
-                        preco_app, sem_preco_app, unidade, por_kg, por_litro,
-                        validade_texto, nota, fonte_url)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                    ON CONFLICT (varredura_id, produto_id, loja_id) DO NOTHING
-                    """,
-                    (varredura_id, pid, loja_id, hoje,
-                     preco.get("preco"), bool(preco.get("sem_preco_app")),
-                     preco.get("unidade"), preco.get("por_kg"),
-                     preco.get("por_litro"), item.get("validade"),
-                     item.get("nota"), item.get("fonte_url")),
-                )
-    with conn.cursor() as cur:
-        cur.execute("UPDATE varreduras SET terminada_em=now() WHERE id=%s",
-                    (varredura_id,))
-    conn.commit()
-    return varredura_id
+
+# Grava uma varredura inteira no banco em lote, numa transação só: produtos, ofertas por loja e registro da varredura.
+def gravar_varredura(conn, produtos, origem, detalhes, publicar, data=None):  # grava a varredura inteira em lote, com data própria quando é folheto antigo
+    import datetime  # biblioteca de datas, usada para saber o dia da varredura
+    dia = data or datetime.date.today()  # dia dos preços: hoje na varredura comum, validade inicial no folheto antigo
+    with conn.cursor() as cur:  # abre o cursor da transação única desta gravação
+        if origem.startswith("historico"):  # folheto antigo já importado não entra de novo
+            cur.execute("SELECT id FROM varreduras WHERE origem=%s", (origem,))  # procura a importação anterior deste folheto
+            anterior = cur.fetchone()  # guarda o resultado da procura
+            if anterior:  # folheto antigo já estava no banco
+                return anterior[0]  # devolve a varredura existente sem duplicar nada
+        cur.execute("INSERT INTO varreduras (origem, status, publicada, total_produtos, detalhes, iniciada_em, terminada_em) VALUES (%s,%s,%s,%s,%s,%s,now()) RETURNING id", (origem, "concluida", publicar, len(produtos), psycopg2.extras.Json(detalhes or {}), dia))  # cria o registro da varredura já com o dia dos preços
+        varredura_id = cur.fetchone()[0]  # guarda o identificador da varredura criada
+        if publicar and not origem.startswith("historico"):  # varredura comum nova do dia substitui a anterior do mesmo dia
+            cur.execute("UPDATE varreduras SET publicada=FALSE WHERE publicada AND id<>%s AND origem NOT LIKE 'historico%%' AND iniciada_em::date=%s", (varredura_id, dia))  # despublica a varredura comum anterior do mesmo dia, sem apagar o registro dela
+        ids = produtos_em_lote(cur, produtos, dia)  # grava todos os produtos de uma vez e recebe os identificadores
+        ofertas = []  # lista das ofertas que serão gravadas em lote
+        for item in produtos:  # passa por cada produto da varredura
+            pid = ids[normalizar(item["nome"])]  # identificador deste produto no banco
+            for loja_id, preco in (item.get("precos") or {}).items():  # passa pelo preço de cada loja deste produto
+                if preco is None:  # loja sem este produto não gera oferta
+                    continue  # pula a loja sem preço deste produto
+                ofertas.append((varredura_id, pid, loja_id, dia, preco.get("preco"), bool(preco.get("sem_preco_app")), preco.get("unidade"), preco.get("por_kg"), preco.get("por_litro"), item.get("validade"), item.get("validade_inicio"), item.get("validade_fim"), item.get("nota"), item.get("fonte_url")))  # monta a linha da oferta desta loja
+        if ofertas:  # só grava ofertas quando existe alguma
+            psycopg2.extras.execute_values(cur, "INSERT INTO ofertas (varredura_id, produto_id, loja_id, data, preco_app, sem_preco_app, unidade, por_kg, por_litro, validade_texto, validade_inicio, validade_fim, nota, fonte_url) VALUES %s ON CONFLICT (varredura_id, produto_id, loja_id) DO NOTHING", ofertas, page_size=500)  # grava todas as ofertas numa consulta só, sem duplicar
+    conn.commit()  # confirma a transação inteira de uma vez só
+    return varredura_id  # devolve o identificador da varredura gravada
 
 
 # Monta os dados que a página mostra a partir da última varredura publicada, incluindo série histórica de cada item para o gráfico de linha.
@@ -290,12 +319,11 @@ def dados_publicados(conn):
         # Produtos da varredura sem nenhuma oferta (ex.: referências de
         # limpeza fora do folheto) entram pelo registro de presença:
         cur.execute(
-            "SELECT p.nome AS produto, p.area, p.categoria, p.imagem, "
-            "o.loja_id, o.data, MIN(o.preco_app) AS preco, "
-            "MAX(o.unidade) AS unidade FROM ofertas o "
-            "JOIN produtos p ON p.id = o.produto_id "
-            "JOIN varreduras v ON v.id = o.varredura_id AND "
-            "(v.publicada OR v.origem = 'catalogo-online') "
+            "SELECT p.nome AS produto, p.area, p.categoria, p.imagem, "  # nome, área, categoria e foto do produto do histórico
+            "o.loja_id, o.data, MIN(o.preco_app) AS preco, "  # loja, dia e menor preço no app daquele dia
+            "MAX(o.unidade) AS unidade FROM ofertas o "  # unidade do preço guardado
+            "JOIN produtos p ON p.id = o.produto_id "  # junta o cadastro do produto
+            "WHERE o.varredura_id IN (SELECT id FROM varreduras WHERE publicada AND origem LIKE 'historico%' UNION SELECT MAX(id) FROM varreduras WHERE (publicada AND origem NOT LIKE 'historico%') OR origem='catalogo-online' GROUP BY iniciada_em::date, origem='catalogo-online') "  # só a última varredura de cada dia, sem duplicar preço
             "WHERE o.preco_app IS NOT NULL "
             "GROUP BY p.nome, p.area, p.categoria, p.imagem, o.loja_id, "
             "o.data ORDER BY p.nome, o.data")
@@ -311,10 +339,10 @@ def dados_publicados(conn):
         # Cobertura do histórico por dia: quantos produtos e preços cada
         # dia guardado tem, para a tela mostrar de quando são os dados.
         cur.execute(
-            "SELECT o.data, COUNT(DISTINCT o.produto_id) AS produtos, "
-            "COUNT(o.preco_app) AS precos FROM ofertas o "
-            "JOIN varreduras v ON v.id = o.varredura_id AND v.publicada "
-            "GROUP BY o.data ORDER BY o.data")
+            "SELECT o.data, COUNT(DISTINCT o.produto_id) AS produtos, "  # dia e quantos produtos diferentes ele tem
+            "COUNT(DISTINCT (o.produto_id, o.loja_id)) FILTER (WHERE o.preco_app IS NOT NULL) AS precos FROM ofertas o "  # preços contados por produto e loja, sem duplicar o dia
+            "WHERE o.varredura_id IN (SELECT id FROM varreduras WHERE publicada AND origem LIKE 'historico%' UNION SELECT MAX(id) FROM varreduras WHERE publicada AND origem NOT LIKE 'historico%' GROUP BY iniciada_em::date) "  # cobertura só das varreduras válidas de cada dia
+            "GROUP BY o.data ORDER BY o.data")  # um resumo por dia guardado, em ordem
         historico_cobertura = [
             {"data": linha["data"].isoformat(),
              "produtos": linha["produtos"], "precos": linha["precos"]}
@@ -411,39 +439,22 @@ def dados_publicados(conn):
     }
 
 
-# Grava preços do catálogo online marcados com a fonte, para entrarem no histórico sem se misturar com preço de folheto.
-def gravar_catalogo_online(conn, itens, loja_id="atacadao_tesouro"):
-    """Grava preços do catálogo online no histórico, com a fonte marcada
-    na nota e na unidade — nunca como preço no app de folheto."""
-    import datetime
-    hoje = datetime.date.today()
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT id FROM varreduras WHERE origem='catalogo-online' "
-            "AND iniciada_em::date=%s ORDER BY id DESC LIMIT 1", (hoje,))
-        linha = cur.fetchone()
-        if linha:
-            varredura_id = linha[0]
-        else:
-            cur.execute(
-                "INSERT INTO varreduras (origem, status, publicada, "
-                "total_produtos, detalhes) VALUES ('catalogo-online',"
-                "'concluida', FALSE, %s, %s) RETURNING id",
-                (len(itens), psycopg2.extras.Json(
-                    {"fonte": "catálogo online Atacadão"})))
-            varredura_id = cur.fetchone()[0]
-    for item in itens:
-        pid = produto_id(conn, item["nome"], "mercado",
-                         "Catálogo online", None, hoje)
-        with conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO ofertas (varredura_id, produto_id, loja_id, "
-                "data, preco_app, unidade, nota, fonte_url) "
-                "VALUES (%s,%s,%s,%s,%s,'catálogo online',%s,%s) "
-                "ON CONFLICT (varredura_id, produto_id, loja_id) "
-                "DO UPDATE SET preco_app=EXCLUDED.preco_app",
-                (varredura_id, pid, loja_id, hoje, item["preco"],
-                 f"Fonte: {item['fonte']} · {item['tipo_preco']} · "
-                 f"{item['frete']}", item.get("link")))
-    conn.commit()
-    return varredura_id
+# Grava preços do catálogo online em lote, marcados com a fonte, para entrarem no histórico sem se misturar com preço de folheto.
+def gravar_catalogo_online(conn, itens, loja_id="atacadao_tesouro"):  # grava o catálogo online em lote, marcado como catálogo
+    import datetime  # biblioteca de datas, usada para saber o dia de hoje
+    hoje = datetime.date.today()  # dia em que o preço do catálogo foi visto
+    with conn.cursor() as cur:  # abre o cursor da transação única desta gravação
+        cur.execute("SELECT id FROM varreduras WHERE origem='catalogo-online' AND iniciada_em::date=%s ORDER BY id DESC LIMIT 1", (hoje,))  # procura a gravação do catálogo de hoje
+        linha = cur.fetchone()  # guarda o resultado da procura
+        if linha:  # já existe gravação do catálogo hoje, reaproveita a mesma
+            varredura_id = linha[0]  # identificador da gravação de hoje reaproveitada
+        else:  # ainda não existe gravação do catálogo hoje
+            cur.execute("INSERT INTO varreduras (origem, status, publicada, total_produtos, detalhes) VALUES ('catalogo-online','concluida',FALSE,%s,%s) RETURNING id", (len(itens), psycopg2.extras.Json({"fonte": "catálogo online Atacadão"})))  # cria o registro do catálogo de hoje
+            varredura_id = cur.fetchone()[0]  # guarda o identificador do registro criado
+        produtos = [{"nome": item["nome"], "area": "mercado", "categoria": "Catálogo online"} for item in itens]  # monta a lista de produtos do catálogo para gravar em lote
+        ids = produtos_em_lote(cur, produtos, hoje)  # grava os produtos do catálogo de uma vez só
+        ofertas = [(varredura_id, ids[normalizar(item["nome"])], loja_id, hoje, item["preco"], "catálogo online", f"Fonte: {item['fonte']} · {item['tipo_preco']} · {item['frete']}", item.get("link")) for item in itens]  # monta as linhas de preço do catálogo
+        if ofertas:  # só grava quando o catálogo trouxe algum item
+            psycopg2.extras.execute_values(cur, "INSERT INTO ofertas (varredura_id, produto_id, loja_id, data, preco_app, unidade, nota, fonte_url) VALUES %s ON CONFLICT (varredura_id, produto_id, loja_id) DO UPDATE SET preco_app=EXCLUDED.preco_app", ofertas, page_size=500)  # grava todos os preços do catálogo numa consulta só
+    conn.commit()  # confirma a transação inteira de uma vez só
+    return varredura_id  # devolve o identificador da gravação do catálogo

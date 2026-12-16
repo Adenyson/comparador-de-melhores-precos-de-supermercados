@@ -26,7 +26,10 @@ Uso:
 """
 # Papel no programa: baixar os folhetos do dia, ler produtos e preço no app e gravar no banco.
 # Comentários em português para estudo: explicam o que cada parte faz e por quê.
-import argparse
+import argparse  # lê as opções da linha de comando da varredura
+import concurrent.futures  # roda lojas, downloads e fotos em paralelo controlado
+import threading  # trava e motor de leitura separados por fio de execução
+import time  # mede o tempo de cada etapa da varredura
 import csv
 import datetime
 import hashlib
@@ -66,13 +69,17 @@ import banco  # noqa: E402
 import fontes_lojas  # noqa: E402
 
 
+_TRAVA_LOG = threading.Lock()  # trava que impede duas lojas de escreverem no registro ao mesmo tempo
+
+
 # Escreve mensagem com data e hora no registro da varredura, para acompanhar e diagnosticar depois.
-def log(msg):
-    os.makedirs(LOG_DIR, exist_ok=True)
-    linha = f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
-    print(linha, flush=True)
-    with open(os.path.join(LOG_DIR, "varredura.log"), "a", encoding="utf-8") as f:
-        f.write(linha + "\n")
+def log(msg):  # escreve uma linha datada no registro da varredura
+    os.makedirs(LOG_DIR, exist_ok=True)  # garante que a pasta de registros existe
+    linha = f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"  # monta a linha com data, hora e mensagem
+    with _TRAVA_LOG:  # só um fio escreve por vez, para o registro não embaralhar
+        print(linha, flush=True)  # mostra a linha na hora, para acompanhar ao vivo
+        with open(os.path.join(LOG_DIR, "varredura.log"), "a", encoding="utf-8") as f:  # abre o arquivo de registro para acrescentar
+            f.write(linha + "\n")  # grava a linha no fim do registro
 
 
 # Padroniza texto (minúsculas, sem acento) para comparar nomes vindos do folheto.
@@ -235,17 +242,17 @@ def ocr_palavras_tesseract(imagem_path):
 # lê nome, preço e selo muito melhor que o Tesseract nos folhetos e
 # cabe nas especificações do servidor (i5, sem placa de vídeo), com
 # pico medido de cerca de 620 MB de memória por página grande.
-_MOTOR_OCR = None
+_MOTORES_OCR = threading.local()  # um motor de leitura por fio, para ler duas páginas ao mesmo tempo sem brigar
 
 
-# Carrega o motor de IA uma única vez e reaproveita em todas as páginas.
-def _motor_ocr():
-    global _MOTOR_OCR
-    if _MOTOR_OCR is None:
-        from rapidocr_onnxruntime import RapidOCR
-
-        _MOTOR_OCR = RapidOCR()
-    return _MOTOR_OCR
+# Carrega o motor de IA uma vez por fio e reaproveita em todas as páginas daquele fio.
+def _motor_ocr():  # devolve o motor de leitura deste fio, criando na primeira vez
+    motor = getattr(_MOTORES_OCR, "motor", None)  # procura o motor já criado neste fio
+    if motor is None:  # este fio ainda não tem motor de leitura
+        from rapidocr_onnxruntime import RapidOCR  # importa a biblioteca de leitura com inteligência artificial
+        motor = RapidOCR()  # cria o motor leve que roda no processador do servidor
+        _MOTORES_OCR.motor = motor  # guarda o motor para as próximas páginas deste fio
+    return motor  # devolve o motor pronto para ler a página
 
 
 # Lê o folheto com a rede neural, guardando texto, posição e confiança
@@ -266,7 +273,7 @@ def ocr_palavras(imagem_path):
     tmp = None
     if largura > 1200:  # página gigante: reduz para caber na memória
         escala = 1200 / largura
-        tmp = imagem_path + ".reduzida.jpg"
+        tmp = imagem_path + f".reduzida-{threading.get_ident()}.jpg"  # arquivo temporário próprio deste fio, sem apagar o do vizinho
         imagem.resize((1200, int(altura * escala))).save(tmp)
         alvo = tmp
     try:
@@ -639,22 +646,63 @@ def recorte_folheto(pagina_path, caixa, nome):
 
 
 # -------------------------------------------------------------- varredura
+
+# Resumo do conteúdo de um arquivo, para reconhecer a mesma página em qualquer loja ou dia.
+def _resumo_arquivo(caminho):  # calcula o resumo do conteúdo do arquivo da página
+    with open(caminho, "rb") as arquivo:  # abre a página em modo binário para resumir
+        return hashlib.sha256(arquivo.read()).hexdigest()  # devolve o resumo do conteúdo da página
+
+
+# Itens de várias páginas de uma vez: página já lida vem da leitura guardada no banco, página nova é lida em paralelo e guardada.
+def _itens_das_paginas(paginas):  # devolve os itens de cada página, reaproveitando leitura guardada
+    resumos = {pagina: _resumo_arquivo(pagina) for pagina in paginas}  # resumo de cada página pedida
+    itens_por_pagina = {}  # itens encontrados, por caminho da página
+    faltando = {}  # páginas ainda sem leitura guardada, por resumo do conteúdo
+    try:  # tenta buscar as leituras guardadas no banco
+        conn = banco.conectar()  # abre uma conexão só para buscar e guardar leituras
+        try:  # garante fechar a conexão no fim, mesmo com erro
+            banco.garantir_schema(conn)  # garante as tabelas uma vez só, nunca por página
+            with conn.cursor() as cur:  # abre o cursor da busca em lote
+                cur.execute("SELECT sha256, itens FROM cache_ocr_pagina WHERE sha256 = ANY(%s)", (list(set(resumos.values())),))  # busca de uma vez as leituras guardadas destas páginas
+                guardadas = dict(cur.fetchall())  # leituras guardadas, por resumo do conteúdo
+            for pagina, resumo in resumos.items():  # passa por cada página pedida
+                if resumo in guardadas:  # esta página já foi lida antes, em qualquer loja ou dia
+                    itens_por_pagina[pagina] = guardadas[resumo]  # reaproveita a leitura guardada, sem ler de novo
+                    _CACHE_OCR[resumo] = guardadas[resumo]  # guarda também na memória desta varredura
+                elif resumo in _CACHE_OCR:  # esta página já foi lida nesta mesma varredura
+                    itens_por_pagina[pagina] = _CACHE_OCR[resumo]  # reaproveita a leitura da memória
+                else:  # página nova, ainda sem leitura nenhuma
+                    faltando.setdefault(resumo, pagina)  # entra na fila de leitura, uma vez por conteúdo
+            if faltando:  # existe página nova para ler de verdade
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:  # lê no máximo duas páginas ao mesmo tempo, para caber no servidor
+                    leituras = dict(zip(faltando, executor.map(lambda caminho: extrair_itens_pagina(caminho), faltando.values())))  # lê as páginas novas em paralelo controlado
+                with conn.cursor() as cur:  # abre o cursor para guardar as leituras novas
+                    import psycopg2.extras  # biblioteca de gravação em lote do banco
+                    psycopg2.extras.execute_values(cur, "INSERT INTO cache_ocr_pagina (sha256, itens) VALUES %s ON CONFLICT (sha256) DO NOTHING", [(resumo, psycopg2.extras.Json(itens)) for resumo, itens in leituras.items()])  # guarda todas as leituras novas numa consulta só
+                conn.commit()  # confirma as leituras guardadas de uma vez só
+                for resumo, itens in leituras.items():  # passa por cada leitura nova
+                    _CACHE_OCR[resumo] = itens  # guarda a leitura na memória desta varredura
+                for pagina, resumo in resumos.items():  # passa de novo pelas páginas pedidas
+                    itens_por_pagina.setdefault(pagina, _CACHE_OCR[resumo])  # completa com a leitura que acabou de ser feita
+            log(f"Leitura de páginas: {len(paginas)} pedidas, {len(faltando)} novas lidas, {len(paginas) - len(faltando)} reaproveitadas")  # registra quanto foi reaproveitado sem reler
+            return itens_por_pagina  # devolve os itens de cada página pedida
+        finally:  # fecha a conexão aconteça o que acontecer
+            conn.close()  # fecha a conexão única desta busca de leituras
+    except Exception as exc:  # banco indisponível não derruba a varredura
+        log(f"Leitura guardada indisponível ({exc}); lendo as páginas direto")  # registra o motivo de ler direto
+        return {pagina: extrair_itens_pagina(pagina) for pagina in paginas}  # lê cada página direto, como reserva
+
 # Lê todas as páginas de uma loja e junta os itens com preço no app, validade e fonte.
 def coletar_loja(paginas, loja_id, validade_texto, fonte_url):
     """paginas: lista de caminhos de imagem. Retorna dict nome_norm->item."""
-    encontrados = {}
-    for pagina in paginas:
-        try:
-            # Mesmo folheto vale para várias lojas: lê uma vez só por
-            # conteúdo de página, economizando tempo e memória.
-            with open(pagina, "rb") as f:
-                chave_pagina = hashlib.sha256(f.read()).hexdigest()
-            if chave_pagina not in _CACHE_OCR:
-                _CACHE_OCR[chave_pagina] = extrair_itens_pagina(pagina)
-            itens = _CACHE_OCR[chave_pagina]
-        except Exception as exc:  # noqa: BLE001
-            log(f"OCR falhou em {pagina}: {exc}")
-            continue
+    encontrados = {}  # itens achados nesta loja, por nome padronizado
+    try:  # busca os itens de todas as páginas de uma vez, com leitura guardada
+        itens_das_paginas = _itens_das_paginas(paginas)  # itens de cada página, sem reler página conhecida
+    except Exception as exc:  # leitura das páginas falhou por completo
+        log(f"Leitura falhou em {loja_id}: {exc}")  # registra a falha de leitura desta loja
+        return encontrados  # devolve vazio sem inventar item nenhum
+    for pagina in paginas:  # passa por cada página do folheto desta loja
+        itens = itens_das_paginas.get(pagina) or []  # itens lidos desta página
         log(f"{loja_id}: {os.path.basename(pagina)} -> {len(itens)} itens")
         for item in itens:
             nome = titulo(item["nome_bruto"])
@@ -754,7 +802,7 @@ def lojas_ativas():
     try:
         banco.garantir_schema(conn)
         with conn.cursor() as cur:
-            cur.execute("SELECT id, nome, rede, cidade, uf, url_folhetos, slug "
+            cur.execute("SELECT id, nome, rede, cidade, uf, url_folhetos, slug, fonte_url "  # lojas ativas com a fonte salva no cadastro de cada uma
                         "FROM lojas WHERE ativa ORDER BY criada_em, nome")
             colunas = [d[0] for d in cur.description]
             return [dict(zip(colunas, linha)) for linha in cur.fetchall()]
@@ -762,37 +810,40 @@ def lojas_ativas():
         conn.close()
 
 
-# Baixa as páginas dos folhetos e converte em imagens prontas para leitura.
-def _baixar_paginas(urls, prefixo, referer=None):
-    os.makedirs(FOLHETOS_DIR, exist_ok=True)
-    paginas = []
-    for i, url in enumerate(urls, 1):
-        conteudo = baixar(url, referer=referer, timeout=120)
-        if conteudo[:4] == b"%PDF":
-            paginas += paginas_pdf(conteudo, f"{prefixo}-{i}")
-        else:
-            caminho = os.path.join(FOLHETOS_DIR, f"{prefixo}-{i}.jpg")
-            with open(caminho, "wb") as f:
-                f.write(conteudo)
-            paginas.append(caminho)
-            try:  # registro do folheto analisado: arquivo, URL e hash
-                conn = banco.conectar()
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "CREATE TABLE IF NOT EXISTS folhetos_registro ("
-                        "id SERIAL PRIMARY KEY, loja_id TEXT REFERENCES lojas(id), "
-                        "url TEXT, arquivo TEXT, sha256 TEXT, validade_inicio DATE, "
-                        "validade_fim DATE, baixado_em TIMESTAMPTZ NOT NULL DEFAULT now(), "
-                        "UNIQUE (arquivo, sha256))")
-                    cur.execute(
-                        "INSERT INTO folhetos_registro (url, arquivo, sha256) "
-                        "VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
-                        (url, os.path.basename(caminho),
-                         hashlib.sha256(conteudo).hexdigest()))
-                conn.commit(); conn.close()
-            except Exception:
-                pass
-    return paginas
+# Baixa as páginas dos folhetos em paralelo, reaproveita arquivo já baixado e registra tudo em lote, sem conexão por página.
+def _baixar_paginas(urls, prefixo, referer=None):  # baixa as páginas do folheto reaproveitando o que já existe
+    os.makedirs(FOLHETOS_DIR, exist_ok=True)  # garante a pasta onde os folhetos ficam guardados
+    def baixar_uma(numero_url):  # baixa uma página só, para rodar em paralelo
+        numero, url = numero_url  # número da página e endereço dela
+        caminho = os.path.join(FOLHETOS_DIR, f"{prefixo}-{numero}.jpg")  # arquivo onde esta página fica guardada
+        if os.path.exists(caminho) and os.path.getsize(caminho) > 10000:  # página deste folheto já baixada antes
+            with open(caminho, "rb") as arquivo:  # abre a página guardada para conferir o conteúdo
+                conteudo = arquivo.read()  # conteúdo da página já baixada
+            if conteudo[:4] != b"%PDF":  # página guardada é imagem, pode reaproveitar
+                return [caminho], (url, os.path.basename(caminho), hashlib.sha256(conteudo).hexdigest())  # devolve a página reaproveitada e o registro dela
+        conteudo = baixar(url, referer=referer, timeout=120)  # baixa a página nova da internet
+        if conteudo[:4] == b"%PDF":  # folheto veio em PDF, precisa virar imagem
+            return paginas_pdf(conteudo, f"{prefixo}-{numero}"), (url, f"{prefixo}-{numero}.pdf", hashlib.sha256(conteudo).hexdigest())  # devolve as páginas do PDF e o registro dele
+        with open(caminho, "wb") as arquivo:  # abre o arquivo para guardar a página baixada
+            arquivo.write(conteudo)  # grava a página baixada no servidor
+        return [caminho], (url, os.path.basename(caminho), hashlib.sha256(conteudo).hexdigest())  # devolve a página baixada e o registro dela
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:  # baixa no máximo quatro páginas ao mesmo tempo
+        resultados = list(executor.map(baixar_uma, enumerate(urls, 1)))  # baixa todas as páginas em paralelo, na ordem
+    paginas = [caminho for lista, _registro in resultados for caminho in lista]  # junta as páginas na ordem do folheto
+    registros = [registro for _lista, registro in resultados]  # junta os registros de todas as páginas
+    try:  # registrar o folheto não pode derrubar a varredura
+        conn = banco.conectar()  # abre uma conexão só para registrar todas as páginas
+        try:  # garante fechar a conexão no fim, mesmo com erro
+            banco.garantir_schema(conn)  # garante as tabelas uma vez só, nunca por página
+            with conn.cursor() as cur:  # abre o cursor do registro em lote
+                import psycopg2.extras  # biblioteca de gravação em lote do banco
+                psycopg2.extras.execute_values(cur, "INSERT INTO folhetos_registro (url, arquivo, sha256) VALUES %s ON CONFLICT DO NOTHING", registros)  # registra todas as páginas numa consulta só
+            conn.commit()  # confirma os registros de uma vez só
+        finally:  # fecha a conexão aconteça o que acontecer
+            conn.close()  # fecha a conexão única deste registro
+    except Exception:  # registro falhou, mas as páginas já estão baixadas
+        pass  # segue a varredura mesmo sem registrar o folheto
+    return paginas  # devolve os caminhos das páginas prontas para leitura
 
 
 # Coleta completa de uma loja Assaí: folhetos válidos, leitura das páginas e itens.
@@ -857,7 +908,7 @@ def coletar_atacadao(loja, hoje):
         # API oficial bloqueou: tenta o agregador de encartes antes de desistir.
         log(f"{loja['nome']}: API oficial falhou ({exc}); tentando agregador")
         urls, fonte = folhetos_atacadao_agregador(loja)
-        paginas = _baixar_paginas(urls, f"{loja['id']}-agregador", fonte)
+        paginas = _baixar_paginas(urls, f"{loja['id']}-agregador-{hashlib.md5(str(urls).encode()).hexdigest()[:8]}", fonte)  # nome pelo conteúdo da lista, para reaproveitar só o mesmo folheto
         # Página do agregador vem em webp: converte para jpg para o OCR.
         convertidas = []
         from PIL import Image
@@ -915,7 +966,7 @@ def coletar_generico(loja, hoje):
         raise RuntimeError(
             "não encontrei folheto (PDF/imagem) na página desta loja; "
             "ela precisa de um adaptador próprio ou da URL direta do folheto")
-    paginas = _baixar_paginas(links[:12], loja["id"], url)
+    paginas = _baixar_paginas(links[:12], f"{loja['id']}-{hashlib.md5(str(links[:12]).encode()).hexdigest()[:8]}", url)  # nome pelo conteúdo da lista, para reaproveitar só o mesmo folheto
     encontrados = coletar_loja(paginas, loja["id"], None, url)
     if not encontrados:
         raise RuntimeError("folheto baixado, mas nenhum item legível no OCR")
@@ -972,9 +1023,27 @@ def coletar_online(loja, hoje):
     return encontrados, [{"fonte": loja["nome"], "itens": len(encontrados)}]
 
 
-# Escolhe o coletor certo conforme a rede da loja cadastrada.
-def coletar_loja_cadastrada(loja, hoje):
-    rede = normalizar(loja.get("rede") or "")
+# Coleta de loja cujas ofertas saem só no Instagram, pelo perfil salvo no cadastro dela.
+def coletar_instagram(loja, hoje):  # coleta as ofertas do Instagram pelo perfil do cadastro
+    import instagram_ofertas  # adaptador que lê posts e extrai preço legível, sem inventar
+    achados, fonte = instagram_ofertas.coletar_loja_instagram(loja, FOLHETOS_DIR, hoje)  # lê os posts recentes do perfil cadastrado
+    for chave, item in list(achados.items()):  # passa por cada item achado nos posts
+        area, categoria = classificar(item["nome"])  # classifica o item como nos folhetos (carne, mercado etc.)
+        if area is None:  # linguiça de outra marca nunca entra
+            del achados[chave]  # tira o item proibido da coleta
+            continue  # pula para o próximo item dos posts
+        item["area"], item["categoria"] = area, categoria  # guarda a área e a categoria do item
+    if not achados:  # post recente sem preço legível não gera item
+        raise RuntimeError("Instagram sem preço legível nos posts recentes; nada foi inventado")  # erro honesto, sem inventar preço
+    return achados, fonte  # devolve os itens do Instagram e a fonte registrada
+
+
+# Escolhe o coletor certo conforme a fonte salva no cadastro da loja.
+def coletar_loja_cadastrada(loja, hoje):  # escolhe o coletor pela fonte salva no cadastro
+    fonte_salva = f"{loja.get('url_folhetos') or ''} {loja.get('fonte_url') or ''}"  # fonte de ofertas salva no cadastro da loja
+    if "instagram.com" in fonte_salva:  # loja de Instagram, pelo perfil salvo no cadastro
+        return coletar_instagram(loja, hoje)  # coleta pelo Instagram desta loja
+    rede = normalizar(loja.get("rede") or "")  # rede da loja, para escolher o coletor de folheto
     if "assai" in rede:
         return coletar_assai(loja, hoje)
     if "atacadao" in rede:
@@ -987,45 +1056,79 @@ def coletar_loja_cadastrada(loja, hoje):
 # Varredura comum: só folhetos válidos do dia, em todas as lojas ativas.
 # Histórico antigo é carga única no banco, fora desta varredura.
 # Grava no banco e só publica se a extração veio boa.
-def varredura(origem="manual"):
-    hoje = datetime.date.today()
-    log(f"=== Varredura {hoje} (origem: {origem}) ===")
-    detalhes = {"fontes": {}, "erros": []}
-    todos = {}
+def varredura(origem="manual"):  # varredura comum do dia, só folhetos válidos hoje, lojas em paralelo
+    inicio_varredura = time.time()  # relógio do começo, para medir o tempo total
+    hoje = datetime.date.today()  # dia de hoje, só folheto válido hoje entra
+    log(f"=== Varredura {hoje} (origem: {origem}) ===")  # registra o começo da varredura do dia
+    detalhes = {"fontes": {}, "erros": []}  # fontes lidas e erros honestos de cada loja
+    todos = {}  # todos os produtos achados, juntando as lojas
+    lojas = lojas_ativas()  # lojas ativas cadastradas que entram hoje
+    log(f"Lojas ativas cadastradas: {[l['nome'] for l in lojas]}")  # registra quais lojas entram na varredura
+    def coletar_uma(loja):  # coleta uma loja só, para rodar em paralelo
+        comeco = time.time()  # relógio do começo desta loja
+        achados, fonte = coletar_loja_cadastrada(loja, hoje)  # coleta os folhetos válidos de hoje desta loja
+        return loja, achados, fonte, round(time.time() - comeco, 1)  # devolve loja, itens, fonte e tempo dela
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:  # no máximo três lojas ao mesmo tempo, para caber no servidor
+        futuros = {executor.submit(coletar_uma, loja): loja for loja in lojas}  # dispara a coleta de todas as lojas
+        for futuro in concurrent.futures.as_completed(futuros):  # recebe cada loja conforme ela termina
+            loja = futuros[futuro]  # loja que acabou de terminar a coleta
+            try:  # coleta desta loja terminou, confere o resultado
+                _loja, achados, fonte, segundos = futuro.result()  # itens, fonte e tempo desta loja
+                detalhes["fontes"][loja["id"]] = fonte  # guarda a fonte lida desta loja
+                log(f"{loja['nome']}: {len(achados)} itens em {segundos}s")  # registra itens e tempo desta loja
+                for chave, item in achados.items():  # passa pelos itens achados nesta loja
+                    if chave in todos:  # produto já achado em outra loja
+                        todos[chave]["precos"].update(item["precos"])  # junta o preço desta loja no mesmo produto
+                    else:  # produto novo nesta varredura
+                        todos[chave] = item  # guarda o produto novo com o preço desta loja
+            except Exception as exc:  # esta loja falhou, as outras continuam
+                detalhes["erros"].append(f"{loja['nome']}: {exc}")  # guarda o erro honesto desta loja
+                log(f"ERRO {loja['nome']}: {exc}")  # registra o erro desta loja sem derrubar as outras
+    detalhes["tempo_coleta_segundos"] = round(time.time() - inicio_varredura, 1)  # tempo da coleta de todas as lojas
+    log(f"Coleta das lojas terminou em {detalhes['tempo_coleta_segundos']}s")  # registra o tempo da coleta
 
-    lojas = lojas_ativas()
-    log(f"Lojas ativas cadastradas: {[l['nome'] for l in lojas]}")
-    for loja in lojas:
-        try:
-            achados, fonte = coletar_loja_cadastrada(loja, hoje)
-            detalhes["fontes"][loja["id"]] = fonte
-            for chave, item in achados.items():
-                if chave in todos:
-                    todos[chave]["precos"].update(item["precos"])
-                else:
-                    todos[chave] = item
-        except Exception as exc:  # noqa: BLE001
-            detalhes["erros"].append(f"{loja['nome']}: {exc}")
-            log(f"ERRO {loja['nome']}: {exc}")
-
-    produtos = list(todos.values())
-    # Imagens: catálogo oficial primeiro, recorte do folheto depois.
-    com_imagem = 0
-    for item in produtos:
-        imagem = imagem_catalogo_atacadao(item["nome"])
-        if not imagem and item.get("_pagina"):
-            try:
-                imagem = recorte_folheto(item["_pagina"], item["_caixa"],
-                                         item["nome"])
-            except Exception:  # noqa: BLE001
-                imagem = None
-        if imagem:
-            item["imagem"] = imagem
-            com_imagem += 1
-        item.pop("_pagina", None)
-        item.pop("_caixa", None)
-        for loja in lojas:
-            item["precos"].setdefault(loja["id"], None)
+    produtos = list(todos.values())  # lista final de produtos achados em todas as lojas
+    comeco_imagens = time.time()  # relógio do começo da etapa de fotos
+    fotos_guardadas = {}  # foto já guardada de cada produto conhecido, pelo nome padronizado
+    try:  # busca de uma vez as fotos que os produtos já têm no banco
+        conn_fotos = banco.conectar()  # abre uma conexão só para buscar as fotos guardadas
+        try:  # garante fechar a conexão no fim, mesmo com erro
+            with conn_fotos.cursor() as cur:  # abre o cursor da busca de fotos
+                cur.execute("SELECT nome_norm, imagem FROM produtos WHERE imagem IS NOT NULL")  # busca a foto guardada de cada produto conhecido
+                fotos_guardadas = dict(cur.fetchall())  # fotos guardadas, pelo nome padronizado
+        finally:  # fecha a conexão aconteça o que acontecer
+            conn_fotos.close()  # fecha a conexão única das fotos
+    except Exception as exc:  # banco indisponível não derruba a etapa de fotos
+        log(f"Fotos guardadas indisponíveis ({exc}); buscando só pelo arquivo")  # registra o motivo de seguir sem o banco
+    def foto_do_item(item):  # resolve a foto de um produto só, para rodar em paralelo
+        guardada = fotos_guardadas.get(normalizar(item["nome"]))  # foto que este produto já tem guardada
+        if guardada:  # produto já tem foto, não busca de novo
+            return guardada  # reaproveita a foto guardada do produto
+        arquivo = f"img/produtos/{slug(item['nome'])}.jpg"  # arquivo de foto deste produto no site
+        if os.path.exists(os.path.join(SITE, arquivo)):  # foto deste produto já existe no site
+            return arquivo  # reaproveita o arquivo de foto que já existe
+        imagem = imagem_catalogo_atacadao(item["nome"])  # procura a foto oficial só de quem não tem foto
+        if not imagem and item.get("_pagina"):  # sem foto oficial, tenta recortar do próprio folheto
+            try:  # recorte pode falhar se a caixa vier estranha
+                imagem = recorte_folheto(item["_pagina"], item["_caixa"], item["nome"])  # recorta a foto do item da página do folheto
+            except Exception:  # recorte falhou, produto fica sem foto por hoje
+                imagem = None  # sem foto, sem inventar imagem de outro produto
+        return imagem  # devolve a foto achada, ou nada quando não achou
+    sem_foto = [item for item in produtos if not fotos_guardadas.get(normalizar(item["nome"])) and not os.path.exists(os.path.join(SITE, f"img/produtos/{slug(item['nome'])}.jpg"))]  # só quem não tem foto entra na busca
+    log(f"Fotos: {len(produtos) - len(sem_foto)} reaproveitadas, {len(sem_foto)} para buscar")  # registra quantas fotos foram reaproveitadas
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:  # busca no máximo quatro fotos ao mesmo tempo
+        fotos = list(executor.map(foto_do_item, produtos))  # resolve a foto de todos os produtos em paralelo
+    com_imagem = 0  # contador de produtos que ficaram com foto
+    for item, imagem in zip(produtos, fotos):  # passa por cada produto com a foto resolvida dele
+        if imagem:  # produto ficou com foto
+            item["imagem"] = imagem  # guarda a foto no produto
+            com_imagem += 1  # conta mais um produto com foto
+        item.pop("_pagina", None)  # tira a página interna, que não vai para o banco
+        item.pop("_caixa", None)  # tira a caixa interna, que não vai para o banco
+        for loja in lojas:  # passa por todas as lojas da varredura
+            item["precos"].setdefault(loja["id"], None)  # loja sem o produto fica marcada como sem preço
+    detalhes["tempo_imagens_segundos"] = round(time.time() - comeco_imagens, 1)  # tempo da etapa de fotos
+    log(f"Fotos terminaram em {detalhes['tempo_imagens_segundos']}s")  # registra o tempo das fotos
 
     limpeza = referencias_limpeza(produtos)
     sem_oferta = [i for i in limpeza
@@ -1075,9 +1178,9 @@ def varredura(origem="manual"):
             f"historico.csv com {linhas_csv} linhas")
     finally:
         conn.close()
-    return {"publicada": publicar, "total": len(produtos),
-            "por_loja": por_loja, "com_preco_app": com_preco_app,
-            "com_imagem": com_imagem, "erros": detalhes["erros"]}
+    detalhes["tempo_total_segundos"] = round(time.time() - inicio_varredura, 1)  # tempo total da varredura do dia
+    log(f"Varredura do dia terminou em {detalhes['tempo_total_segundos']}s")  # registra o tempo total da varredura
+    return {"publicada": publicar, "total": len(produtos), "por_loja": por_loja, "com_preco_app": com_preco_app, "com_imagem": com_imagem, "erros": detalhes["erros"], "tempo_total_segundos": detalhes["tempo_total_segundos"], "tempo_coleta_segundos": detalhes.get("tempo_coleta_segundos"), "tempo_imagens_segundos": detalhes.get("tempo_imagens_segundos")}  # devolve o resumo com os tempos medidos
 
 
 # Migração inicial: leva os dados antigos em JSON para o banco como primeiro dia de histórico.

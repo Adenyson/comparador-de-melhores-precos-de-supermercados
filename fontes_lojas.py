@@ -119,6 +119,11 @@ def descobrir_fonte(loja):
             url = f"https://new.atacadao.com.br/loja?storeName={slug}"
         return {"url_folhetos": url, "slug": slug}
 
+    fonte_salva = f"{url or ''} {loja.get('fonte_url') or ''} {loja.get('instagram') or ''}"  # fonte salva no cadastro, incluindo perfil de Instagram
+    achado_instagram = re.search(r"instagram\.com/([A-Za-z0-9_.]+)", fonte_salva)  # procura o perfil de Instagram na fonte salva
+    perfil_instagram = achado_instagram.group(1) if achado_instagram else (str(loja.get("instagram") or "").strip().lstrip("@") or None)  # perfil de Instagram do cadastro, quando existe
+    if perfil_instagram:  # loja cujas ofertas saem no Instagram
+        return {"url_folhetos": f"https://www.instagram.com/{perfil_instagram}", "slug": perfil_instagram}  # fonte dinâmica: endereço e perfil salvos no cadastro
     # Outras redes: a fonte é a página cadastrada, sem descoberta.
     return {"url_folhetos": url, "slug": slug}
 
