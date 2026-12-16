@@ -29,6 +29,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(BASE, "site")
 sys.path.insert(0, BASE)
 import banco  # noqa: E402
+import fontes_lojas  # noqa: E402
 import online  # noqa: E402
 import versao  # noqa: E402
 
@@ -269,9 +270,9 @@ class Handler(SimpleHTTPRequestHandler):
             conn.close()
 
     # Lê o corpo do pedido enviado pela página e transforma em dados utilizáveis.
-    def _corpo_json(self):
+    def _corpo_json(self, limite=8192):
         try:
-            tamanho = min(int(self.headers.get("Content-Length") or 0), 8192)
+            tamanho = min(int(self.headers.get("Content-Length") or 0), limite)
             return json.loads(self.rfile.read(tamanho) or b"{}")
         except Exception:  # noqa: BLE001
             return {}
@@ -285,6 +286,43 @@ class Handler(SimpleHTTPRequestHandler):
         if rota in ("/cadastro", "/entrar", "/sair") or re.fullmatch(
                 r"/minhas-lojas/[a-z0-9_-]+", rota):
             self._auth_post(rota)
+            return
+        if rota == "/lista":
+            usuario = usuario_da_sessao(self)
+            if not usuario:
+                self._json({"erro": "Entre na sua conta para salvar a lista."}, 401)
+                return
+            itens = self._corpo_json(65536).get("itens") or {}
+            if not isinstance(itens, dict) or len(itens) > 500:
+                self._json({"erro": "Lista inválida."}, 400)
+                return
+            limpos = {}
+            for nome, qtd in itens.items():
+                nome = str(nome).strip()[:200]
+                try:
+                    qtd = int(qtd)
+                except (TypeError, ValueError):
+                    continue
+                if nome and 0 < qtd <= 999:
+                    limpos[nome] = qtd
+            conn = banco.conectar()
+            try:
+                banco.garantir_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM lista_compras WHERE usuario_id=%s",
+                                (usuario["id"],))
+                    for nome, qtd in limpos.items():
+                        cur.execute(
+                            "INSERT INTO lista_compras (usuario_id, produto_nome, "
+                            "nome_norm, quantidade) VALUES (%s,%s,%s,%s) "
+                            "ON CONFLICT (usuario_id, nome_norm) DO UPDATE SET "
+                            "produto_nome=EXCLUDED.produto_nome, "
+                            "quantidade=EXCLUDED.quantidade, atualizado_em=now()",
+                            (usuario["id"], nome, banco.normalizar(nome), qtd))
+                conn.commit()
+            finally:
+                conn.close()
+            self._json({"status": "ok", "itens": limpos})
             return
         if rota in ("/acompanhar", "/acompanhar/remover"):
             usuario = usuario_da_sessao(self)
@@ -454,6 +492,25 @@ class Handler(SimpleHTTPRequestHandler):
                         # Loja escolhida por alguém entra na varredura.
                         cur.execute("UPDATE lojas SET ativa=TRUE WHERE id=%s",
                                     (m.group(1),))
+                    # Fonte dinâmica: descobre e salva página/identificador
+                    # da loja a partir do cadastro, para ela já varrer sem
+                    # editar código. Falha aqui não bloqueia adicionar.
+                    if corpo.get("adicionar", True):
+                        try:
+                            with conn.cursor() as cur:
+                                cur.execute(
+                                    "SELECT id, nome, rede, cidade, "
+                                    "url_folhetos, slug FROM lojas "
+                                    "WHERE id=%s", (m.group(1),))
+                                linha = cur.fetchone()
+                            if linha:
+                                fontes_lojas.descobrir_e_salvar(conn, {
+                                    "id": linha[0], "nome": linha[1],
+                                    "rede": linha[2], "cidade": linha[3],
+                                    "url_folhetos": linha[4],
+                                    "slug": linha[5]})
+                        except Exception:  # noqa: BLE001
+                            conn.rollback()
                     else:
                         cur.execute(
                             "DELETE FROM usuario_lojas WHERE usuario_id=%s "
@@ -566,7 +623,19 @@ class Handler(SimpleHTTPRequestHandler):
                     (loja_id, nome, rede, cidade or None, uf or None,
                      url, slug or None, bool(corpo.get("ativa", True))))
             conn.commit()
-            self._json({"status": "ok", "id": loja_id, "url_folhetos": url}, 201)
+            # Fonte dinâmica da loja nova: descobre e salva página e
+            # identificador na rede a partir do cadastro feito agora.
+            fonte = {"url_folhetos": url, "slug": slug or None}
+            try:
+                fonte = fontes_lojas.descobrir_e_salvar(conn, {
+                    "id": loja_id, "nome": nome, "rede": rede,
+                    "cidade": cidade, "url_folhetos": url,
+                    "slug": slug or None})
+            except Exception:  # noqa: BLE001
+                conn.rollback()
+            self._json({"status": "ok", "id": loja_id,
+                        "url_folhetos": fonte["url_folhetos"],
+                        "slug": fonte["slug"]}, 201)
         finally:
             conn.close()
 
@@ -645,6 +714,23 @@ class Handler(SimpleHTTPRequestHandler):
                     "Amazon": "não lida automaticamente: sem preços "
                               "legíveis na busca",
                 }})
+        elif rota.path == "/lista":
+            usuario = usuario_da_sessao(self)
+            if not usuario:
+                self._json({"logado": False, "itens": {}})
+                return
+            conn = banco.conectar()
+            try:
+                banco.garantir_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT produto_nome, quantidade FROM lista_compras "
+                        "WHERE usuario_id=%s ORDER BY atualizado_em",
+                        (usuario["id"],))
+                    itens = {r[0]: r[1] for r in cur.fetchall()}
+            finally:
+                conn.close()
+            self._json({"logado": True, "itens": itens})
         elif rota.path == "/acompanhados":
             usuario = usuario_da_sessao(self)
             if not usuario:

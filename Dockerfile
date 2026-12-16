@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Pasta de trabalho dentro do container.
 WORKDIR /app
-COPY banco.py varredura.py servidor.py criar_admin.py aplicar_imagens.py online.py versao.py versao-fase.txt instagram_ofertas.py catalogo_lojas.json /app/
+COPY banco.py fontes_lojas.py varredura.py servidor.py criar_admin.py aplicar_imagens.py online.py versao.py versao-fase.txt instagram_ofertas.py catalogo_lojas.json /app/
 
 # Fuso de São Paulo e registro sem atraso, para o log sair na hora.
 ENV TZ=America/Sao_Paulo PYTHONUNBUFFERED=1

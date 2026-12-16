@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Varredura completa dos folhetos das 3 lojas do comparador de preços.
+"""Varredura completa dos folhetos das lojas cadastradas no comparador.
 
-Baixa os folhetos válidos do dia (Assaí Taboão Centro e os dois Atacadão de
-Taboão da Serra), extrai produtos e preços NO APP via OCR das páginas,
+Baixa os folhetos válidos do dia de cada loja ativa (a fonte de cada uma
+vem do cadastro dela no banco, ver fontes_lojas.py), extrai produtos e
+preços NO APP via OCR das páginas,
 classifica em Misturas/Carnes, Limpeza (referências fixas) e Mercado,
 grava tudo no PostgreSQL (histórico dia após dia) e regenera o
 site/dados.json a partir do banco.
@@ -49,13 +50,6 @@ FOLHETOS_DIR = os.path.join(BASE, "folhetos")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
-ASSAI_PAGINA = "https://www.assai.com.br/ofertas/sao-paulo/assai-taboao-centro"
-ASSAI_JSON = "https://www.assai.com.br/sites/default/files/static/ofertas_assai.json"
-ASSAI_NID = 20604  # Assaí Taboão Centro no cadastro de ofertas do Assaí
-ATACADAO_LOJAS = {
-    "atacadao_tesouro": "taboao-da-serra-dois",
-    "atacadao_regis": "taboao-da-serra",
-}
 VTEX_BUSCA = "https://new.atacadao.com.br/api/catalog_system/pub/products/search"
 
 REFERENCIAS_LIMPEZA = [
@@ -69,6 +63,7 @@ _CACHE_OCR = {}
 
 sys.path.insert(0, BASE)
 import banco  # noqa: E402
+import fontes_lojas  # noqa: E402
 
 
 # Escreve mensagem com data e hora no registro da varredura, para acompanhar e diagnosticar depois.
@@ -100,24 +95,17 @@ def baixar(url, referer=None, opener=None, timeout=60):
 
 
 # ---------------------------------------------------------------- Assaí
-# Descobre os folhetos válidos do Assaí no dia, com validade de cada jornal.
-def folhetos_assai(hoje, nid=ASSAI_NID, pagina=ASSAI_PAGINA):
-    """Folhetos válidos hoje para o Assaí Taboão Centro, com páginas."""
-    jar = CookieJar()
-    opener = urllib.request.build_opener(
-        urllib.request.HTTPCookieProcessor(jar))
-    baixar(pagina, opener=opener)  # cookies do Incapsula
-    bruto = baixar(ASSAI_JSON + f"?{hoje:%Y%m%d%H%M}-1",
-                   referer=pagina, opener=opener)
-    dados = json.loads(bruto)
-    if not nid:
-        caminho = urllib.parse.urlparse(pagina).path
-        for loja in dados.get("lojas", []):
-            if loja.get("url") == caminho:
-                nid = loja.get("nid")
-                break
-        if not nid:
-            raise RuntimeError(f"loja Assaí não encontrada para {pagina}")
+# Descobre os folhetos válidos da loja Assaí cadastrada, com a validade
+# de cada jornal. Página e identificador vêm do cadastro da loja.
+def folhetos_assai(hoje, loja):
+    """Folhetos válidos hoje para a loja Assaí do cadastro, com páginas."""
+    conn = banco.conectar()
+    try:
+        fonte = fontes_lojas.descobrir_e_salvar(conn, loja)
+    finally:
+        conn.close()
+    nid = int(fonte["slug"])
+    dados = fontes_lojas.ofertas_assai(fonte["url_folhetos"])
     folhetos = []
     for oferta in dados.get("ofertas", []):
         if not any(l.get("nid") == nid for l in oferta.get("lojas", [])):
@@ -809,9 +797,10 @@ def _baixar_paginas(urls, prefixo, referer=None):
 
 # Coleta completa de uma loja Assaí: folhetos válidos, leitura das páginas e itens.
 def coletar_assai(loja, hoje):
-    nid = int(loja["slug"]) if str(loja.get("slug") or "").isdigit() else None
-    pagina = loja.get("url_folhetos") or ASSAI_PAGINA
-    folhetos = folhetos_assai(hoje, nid=nid, pagina=pagina)
+    # Fonte dinâmica: página e identificador do cadastro da loja,
+    # descobertos e salvos na primeira varredura dela.
+    folhetos = folhetos_assai(hoje, loja)
+    pagina = loja.get("url_folhetos")
     log(f"{loja['nome']}: {len(folhetos)} folhetos válidos hoje")
     encontrados = {}
     for folheto in folhetos:
@@ -829,8 +818,9 @@ def coletar_assai(loja, hoje):
 # automática (erro 400), busca os folhetos atuais da loja no agregador de
 # encartes e lê as páginas dele. Mesmo folheto regional vale para as duas
 # lojas de Taboão, como já conferido nos relatórios do dia.
-def folhetos_atacadao_agregador():
-    pagina = "https://www.portafolhetos.com.br/ofertas/taboao-da-serra/atacadao/"
+def folhetos_atacadao_agregador(loja):
+    # Agregador da cidade cadastrada da loja, sem cidade fixa no código.
+    pagina = fontes_lojas.pagina_agregador_atacadao(loja)
     html = baixar(pagina, timeout=60).decode("utf-8", "ignore")
     links = []
     for href in re.findall(r'href="(/atacadao/[^"]+-\d+/)"', html):
@@ -854,17 +844,19 @@ def folhetos_atacadao_agregador():
 
 # Coleta completa de uma loja Atacadão: folhetos válidos, leitura das páginas e itens.
 def coletar_atacadao(loja, hoje):
-    slug_loja = loja.get("slug") or ""
-    if not slug_loja and loja.get("url_folhetos"):
-        slug_loja = (urllib.parse.parse_qs(
-            urllib.parse.urlparse(loja["url_folhetos"]).query)
-            .get("storeName") or [""])[0]
+    # Fonte dinâmica: nome da loja no site da rede vem do cadastro,
+    # descoberto e salvo na primeira varredura dela.
+    conn = banco.conectar()
+    try:
+        slug_loja = fontes_lojas.descobrir_e_salvar(conn, loja)["slug"]
+    finally:
+        conn.close()
     try:
         folhetos = folhetos_atacadao(slug_loja)
     except Exception as exc:  # noqa: BLE001
         # API oficial bloqueou: tenta o agregador de encartes antes de desistir.
         log(f"{loja['nome']}: API oficial falhou ({exc}); tentando agregador")
-        urls, fonte = folhetos_atacadao_agregador()
+        urls, fonte = folhetos_atacadao_agregador(loja)
         paginas = _baixar_paginas(urls, f"{loja['id']}-agregador", fonte)
         # Página do agregador vem em webp: converte para jpg para o OCR.
         convertidas = []
@@ -1150,18 +1142,27 @@ def importar_catalogo():
             with conn.cursor() as cur:
                 cur.execute(
                     "INSERT INTO lojas (id, nome, endereco, rede, cidade, uf, "
-                    "bairro, regiao, url_folhetos, fonte_url, ativa) "
-                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,FALSE) "
+                    "bairro, regiao, url_folhetos, fonte_url, slug, ativa) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,FALSE) "
                     "ON CONFLICT (id) DO UPDATE SET nome=EXCLUDED.nome, "
                     "endereco=EXCLUDED.endereco, rede=EXCLUDED.rede, "
                     "cidade=EXCLUDED.cidade, uf=EXCLUDED.uf, "
                     "bairro=EXCLUDED.bairro, regiao=EXCLUDED.regiao, "
                     "url_folhetos=EXCLUDED.url_folhetos, "
-                    "fonte_url=EXCLUDED.fonte_url",
+                    "fonte_url=EXCLUDED.fonte_url, "
+                    "slug=COALESCE(EXCLUDED.slug, lojas.slug)",
                     (loja_id, loja["nome"], loja.get("endereco"),
                      loja.get("rede"), loja.get("cidade"), loja.get("uf"),
                      loja.get("bairro"), loja.get("regiao"),
-                     loja.get("url_folhetos"), loja.get("fonte_url")))
+                     loja.get("url_folhetos"), loja.get("fonte_url"),
+                     loja.get("slug")))
+            # Assaí/Atacadão do catálogo já entra com a fonte descoberta
+            # e salva, pronta para varrer quando o usuário adicionar.
+            try:
+                fontes_lojas.descobrir_e_salvar(
+                    conn, {**loja, "id": loja_id})
+            except Exception as exc:  # noqa: BLE001
+                log(f"Fonte de {loja['nome']} não descoberta ainda: {exc}")
         # As 3 lojas atuais ganham a região também.
         with conn.cursor() as cur:
             cur.execute("UPDATE lojas SET regiao='Taboão da Serra/SP' "
