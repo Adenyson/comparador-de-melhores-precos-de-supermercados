@@ -8,7 +8,7 @@ Todo dia o programa lê os folhetos e as ofertas das lojas escolhidas,
 compara o preço no aplicativo de cada produto e mostra, numa página
 simples no celular e no computador, onde está mais barato.
 
-[![Versão](https://img.shields.io/badge/vers%C3%A3o-2.0-1565c0)](#-o-que-o-programa-faz)
+[![Versão](https://img.shields.io/badge/vers%C3%A3o-4.41-1565c0)](#-o-que-o-programa-faz)
 [![Varredura diária](https://img.shields.io/badge/varredura-di%C3%A1ria%2009h35-2e7d32)](#-como-funciona)
 [![Histórico](https://img.shields.io/badge/hist%C3%B3rico-PostgreSQL-336791)](#-hist%C3%B3rico-de-pre%C3%A7os)
 [![Preço inventado](https://img.shields.io/badge/pre%C3%A7o%20inventado-nunca-c62828)](#-regras-da-casa)

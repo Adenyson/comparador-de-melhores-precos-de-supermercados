@@ -16,7 +16,7 @@ trap 'rm -rf "$BUILD"' EXIT
 "$BT/aapt2" link -o "$BUILD/base.apk" -I "$ANDROID_JAR" \
   --manifest app/src/main/AndroidManifest.xml "$BUILD/res.zip" \
   --min-sdk-version 24 --target-sdk-version 34 \
-  --version-code 2 --version-name 2.0
+  --version-code 41 --version-name 4.41
 mkdir -p "$BUILD/classes"
 javac -source 17 -target 17 -cp "$ANDROID_JAR" -d "$BUILD/classes" \
   app/src/main/java/br/com/adenyson/comparador/MainActivity.java
