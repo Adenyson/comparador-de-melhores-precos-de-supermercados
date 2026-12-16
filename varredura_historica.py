@@ -155,7 +155,11 @@ def texto_rodape(caminhos):
     lojas válidas e as exceções do folheto."""
     from PIL import Image
     textos = []
-    for caminho in caminhos:
+    # A lista de lojas válidas fica na primeira ou nas últimas páginas:
+    # ler só essas poupa tempo sem perder a prova do rodapé.
+    escolhidas = list(dict.fromkeys(
+        [caminhos[0]] + caminhos[-2:])) if caminhos else []
+    for caminho in escolhidas:
         imagem = Image.open(caminho).convert("RGB")
         largura, altura = imagem.size
         faixa = imagem.crop((0, int(altura * 0.74), largura, altura))
@@ -251,6 +255,97 @@ def importar(conn, rede, folheto, caminhos, loja_ids):
             "precos_app": precos_app}
 
 
+# Folhetos SP achados no outro agregador (Portafolhetos) nas semanas em
+# que o arquivo principal só guardou variante de outro estado. Cada um
+# passa pela mesma prova de rodapé antes de importar.
+SUPLEMENTO_SP = [
+    ("assai-atacadista", "https://www.portafolhetos.com.br/assai-atacadista/assai-atacadista-ofertas-sp-de-quinta-feira-22-10-2026-472782/"),
+    ("assai-atacadista", "https://www.portafolhetos.com.br/assai-atacadista/assai-atacadista-ofertas-de-segunda-feira-16-11-2026-482877/"),
+    ("assai-atacadista", "https://www.portafolhetos.com.br/assai-atacadista/assai-atacadista-esquenta-black-de-segunda-feira-16-11-2026-482929/"),
+    ("assai-atacadista", "https://www.portafolhetos.com.br/assai-atacadista/assai-atacadista-black-friday-de-quinta-feira-19-11-2026-483995/"),
+    ("assai-atacadista", "https://www.portafolhetos.com.br/assai-atacadista/assai-atacadista-ofertas-sp-de-segunda-feira-23-11-2026-483994/"),
+    ("assai-atacadista", "https://www.portafolhetos.com.br/assai-atacadista/assai-atacadista-black-friday-de-quarta-feira-25-11-2026-484730/"),
+    ("assai-atacadista", "https://www.portafolhetos.com.br/assai-atacadista/assai-atacadista-ofertas-de-domingo-29-11-2026-485403/"),
+    ("assai-atacadista", "https://www.portafolhetos.com.br/assai-atacadista/assai-atacadista-ofertas-de-domingo-29-11-2026-485405/"),
+    ("assai-atacadista", "https://www.portafolhetos.com.br/assai-atacadista/assai-atacadista-ofertas-sp-de-terca-feira-08-12-2026-486749/"),
+    ("atacadao", "https://www.portafolhetos.com.br/atacadao/atacadao-ofertas-sp-de-quinta-feira-29-10-2026-476990/"),
+    ("atacadao", "https://www.portafolhetos.com.br/atacadao/atacadao-ofertas-sp-de-sabado-31-10-2026-478950/"),
+    ("atacadao", "https://www.portafolhetos.com.br/atacadao/atacadao-ofertas-sp-de-segunda-feira-16-11-2026-482874/"),
+    ("atacadao", "https://www.portafolhetos.com.br/atacadao/atacadao-black-november-de-segunda-feira-16-11-2026-482878/"),
+    ("atacadao", "https://www.portafolhetos.com.br/atacadao/atacadao-ofertas-sp-de-terca-feira-17-11-2026-483160/"),
+    ("atacadao", "https://www.portafolhetos.com.br/atacadao/atacadao-ofertas-sp-de-sabado-28-11-2026-485258/"),
+    ("atacadao", "https://www.portafolhetos.com.br/atacadao/atacadao-ofertas-da-semana-de-segunda-feira-30-11-2026-485532/"),
+    ("atacadao", "https://www.portafolhetos.com.br/atacadao/atacadao-ofertas-sp-de-terca-feira-01-12-2026-485625/"),
+    ("atacadao", "https://www.portafolhetos.com.br/atacadao/atacadao-ofertas-sp-de-terca-feira-08-12-2026-486679/"),
+]
+
+
+# Importa os folhetos SP do suplemento, com a mesma prova de rodapé.
+def importar_suplemento(conn):
+    from PIL import Image
+    entradas = []
+    for rede, url in SUPLEMENTO_SP:
+        fid = re.search(r"-(\d+)/?$", url).group(1)
+        entrada = {"id": "portafolhetos-" + fid, "url": url}
+        try:
+            html = baixar(url).decode("utf-8", "ignore")
+            periodo = re.search(
+                r"válido durante o período de (\d{2})/(\d{2})/(\d{4}) - "
+                r"(\d{2})/(\d{2})/(\d{4})", html)
+            if not periodo:
+                raise RuntimeError("validade não encontrada na página")
+            g = periodo.groups()
+            folheto = {"id": "portafolhetos-" + fid,
+                       "inicio": datetime.date(int(g[2]), int(g[1]), int(g[0])),
+                       "fim": datetime.date(int(g[5]), int(g[4]), int(g[3])),
+                       "url": url}
+            entrada.update({"inicio": str(folheto["inicio"]),
+                            "fim": str(folheto["fim"])})
+            paginas_html = sorted(set(
+                int(n) for n in re.findall(r"\?page=(\d+)", html)))
+            urls = []
+            for numero in [1] + paginas_html:
+                pagina_url = url if numero == 1 else f"{url}?page={numero}"
+                texto = baixar(pagina_url).decode("utf-8", "ignore")
+                imagens = sorted(set(re.findall(
+                    r"https://na\.leafletscdn\.com/thumbor/[^\"\' ]+"
+                    r"/com\.br/data/\d+/" + fid + r"/\d+\.jpg", texto)))
+                urls.extend(imagens)
+            entrada["paginas"] = len(urls)
+            if not urls:
+                raise RuntimeError("sem páginas legíveis no agregador")
+            # Página vem em webp: converte para jpg para o OCR.
+            caminhos = baixar_paginas(conn, rede, folheto, urls)
+            convertidas = []
+            for caminho in caminhos:
+                destino = caminho.rsplit(".", 1)[0] + "-conv.jpg"
+                Image.open(caminho).convert("RGB").save(
+                    destino, "JPEG", quality=92)
+                convertidas.append(destino)
+            rodape = texto_rodape(convertidas)
+            entrada["rodape"] = rodape[:600]
+            loja_ids = lojas_atendidas(rede, rodape)
+            entrada["lojas"] = loja_ids
+            if not loja_ids:
+                entrada["resultado"] = (
+                    "não atribuível às lojas cadastradas pelo rodapé")
+            else:
+                resultado = importar(conn, rede, folheto, convertidas,
+                                     loja_ids)
+                entrada.update(resultado)
+                entrada["resultado"] = (
+                    "já importado antes" if resultado["ja_importado"]
+                    else "importado")
+        except Exception as exc:  # noqa: BLE001
+            conn.rollback()
+            entrada["resultado"] = f"falhou: {exc}"
+        varredura.log(f"Histórico suplemento {rede} {entrada['id']}: "
+                      f"{entrada['resultado']} lojas={entrada.get('lojas')} "
+                      f"itens={entrada.get('itens')}")
+        entradas.append(entrada)
+    return entradas
+
+
 # Roda a varredura histórica completa e grava o relatório enumerado.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -258,13 +353,34 @@ def main():
     parser.add_argument("--ate", default=str(datetime.date.today()))
     parser.add_argument("--limite", type=int, default=0,
                         help="máximo de folhetos por rede (teste)")
+    parser.add_argument("--redes", default="",
+                        help="só estas redes, separadas por vírgula")
+    parser.add_argument("--suplemento", action="store_true",
+                        help="só os folhetos SP do outro agregador")
     args = parser.parse_args()
     desde = datetime.date.fromisoformat(args.desde)
     ate = datetime.date.fromisoformat(args.ate)
     conn = banco.conectar()
     banco.garantir_schema(conn)
     relatorio = {"desde": str(desde), "ate": str(ate), "redes": {}}
-    for rede in REDES:
+    if os.path.exists(RELATORIO):
+        try:
+            relatorio = json.load(open(RELATORIO, encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            pass
+    if args.suplemento:
+        relatorio.setdefault("redes", {})["suplemento-sp"] = \
+            importar_suplemento(conn)
+        with open(RELATORIO, "w", encoding="utf-8") as f:
+            json.dump(relatorio, f, ensure_ascii=False, indent=1)
+        varredura.regenerar_dados_json(conn)
+        varredura.exportar_csv(conn)
+        conn.close()
+        print("suplemento concluído")
+        return
+    redes = ([r.strip() for r in args.redes.split(",") if r.strip()]
+             or list(REDES))
+    for rede in redes:
         folhetos = enumerar(rede, desde, ate)
         if args.limite:
             folhetos = folhetos[:args.limite]
