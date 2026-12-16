@@ -227,11 +227,17 @@ def conferir_folheto(rede, folheto, candidatas_rede, urls_prontas=None):  # conf
         return {"id": str(folheto["id"]), "inicio": str(folheto["inicio"]), "fim": str(folheto["fim"]), "url": folheto["url"], "resultado": f"falhou: {exc}", "lojas": [], "itens": 0}  # devolve a falha honesta deste folheto
     finally:  # fecha a conexão aconteça o que acontecer
         conn.close()  # fecha a conexão própria deste fio
-def folhetos_suplemento():  # monta os folhetos do suplemento com validade e páginas do outro agregador
+def folhetos_suplemento(pulados=None):  # monta os folhetos do suplemento, pulando os já decididos sem baixar nada
     folhetos = []  # folhetos do suplemento prontos para conferência
-    for rede, url in SUPLEMENTO_SP:  # passa por cada folheto do suplemento
+    def montar_um(rede_url):  # monta um folheto do suplemento, para rodar em paralelo
+        rede, url = rede_url  # rede e endereço deste folheto do suplemento
         fid = re.search(r"-(\d+)/?$", url).group(1)  # identificador do folheto no outro agregador
         folheto = {"id": "portafolhetos-" + fid, "url": url}  # folheto do suplemento com identificador próprio
+        if pulados and folheto["id"] in pulados:  # suplemento já decidido antes, pula sem baixar página nenhuma
+            folheto["pulado"] = pulados[folheto["id"]]  # decisão guardada deste suplemento
+            folheto["inicio"] = datetime.date.today()  # data provisória só para o relatório do pulado
+            folheto["fim"] = datetime.date.today()  # data provisória só para o relatório do pulado
+            return (rede, folheto)  # devolve o suplemento pulado sem baixar nada
         try:  # tenta ler validade e páginas do folheto do suplemento
             html = baixar(url).decode("utf-8", "ignore")  # página do folheto no outro agregador
             periodo = re.search(r"válido durante o período de (\d{2})/(\d{2})/(\d{4}) - (\d{2})/(\d{2})/(\d{4})", html)  # validade escrita na página do suplemento
@@ -251,7 +257,9 @@ def folhetos_suplemento():  # monta os folhetos do suplemento com validade e pá
             folheto["erro"] = str(exc)  # guarda o erro honesto do suplemento
             folheto.setdefault("inicio", datetime.date.today())  # data provisória só para o relatório da falha
             folheto.setdefault("fim", datetime.date.today())  # data provisória só para o relatório da falha
-        folhetos.append((rede, folheto))  # guarda o folheto do suplemento para conferência
+        return (rede, folheto)  # devolve o folheto do suplemento montado
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:  # monta no máximo quatro folhetos do suplemento ao mesmo tempo
+        folhetos = list(executor.map(montar_um, SUPLEMENTO_SP))  # monta todos os folhetos do suplemento em paralelo
     return folhetos  # devolve os folhetos do suplemento montados
 def semear_decisoes(conn):  # aproveita o relatório da rodada anterior como decisão guardada, sem reler nada
     if not os.path.exists(RELATORIO):  # sem relatório anterior, nada para aproveitar
@@ -268,7 +276,9 @@ def semear_decisoes(conn):  # aproveita o relatório da rodada anterior como dec
             if resultado.startswith("falhou"):  # falha antiga merece nova tentativa de verdade
                 continue  # pula a falha antiga sem guardar decisão final
             if rede == "suplemento-sp":  # suplemento guarda a rede pelo identificador do folheto
-                continue  # suplemento é semeado pela lista própria, não por aqui
+                rede_real = next((r for r, u in SUPLEMENTO_SP if u.rstrip("/").endswith(str(entrada["id"]).replace("portafolhetos-", "-"))), None)  # rede do suplemento achada pela lista conhecida
+                if not rede_real:  # suplemento sem rede conhecida não é semeado
+                    continue  # pula o suplemento sem rede conhecida
             guardar_decisao(conn, rede_real, entrada["id"], resultado, entrada.get("lojas") or [], entrada.get("itens") or 0)  # guarda a decisão do relatório anterior
             semeadas += 1  # conta mais uma decisão aproveitada
     return semeadas  # devolve quantas decisões foram aproveitadas
@@ -291,8 +301,13 @@ def main():  # roda a carga histórica única inteira e mede o tempo
         folhetos = enumerar(rede, desde, ate)  # folhetos arquivados desta rede no período
         varredura.log(f"Carga histórica {rede}: {len(folhetos)} folhetos arquivados no período")  # registra quantos folhetos a rede tem
         tarefas.extend((rede, folheto, None) for folheto in folhetos)  # junta os folhetos desta rede nas tarefas
-    for rede, folheto in folhetos_suplemento():  # passa pelos folhetos do suplemento
-        if folheto.get("erro"):  # suplemento falhou antes da conferência
+    with conn.cursor() as cur:  # abre o cursor das decisões guardadas do suplemento
+        cur.execute("SELECT folheto_id, resultado, lojas, itens FROM carga_historica_registro WHERE folheto_id LIKE 'portafolhetos-%' AND resultado NOT LIKE 'falhou%'")  # decisões guardadas do suplemento, sem as falhas
+        pulados_suplemento = {linha[0]: {"resultado": linha[1], "lojas": linha[2], "itens": linha[3], "pulado": True} for linha in cur.fetchall()}  # suplementos já decididos, para pular sem baixar
+    for rede, folheto in folhetos_suplemento(pulados_suplemento):  # passa pelos folhetos do suplemento
+        if folheto.get("pulado"):  # suplemento já decidido, entra no relatório sem baixar nem ler
+            relatorio["redes"].setdefault("suplemento-sp", []).append({"id": folheto["id"], "url": folheto["url"], **folheto["pulado"]})  # registra o suplemento pulado no relatório
+        elif folheto.get("erro"):  # suplemento falhou antes da conferência
             relatorio["redes"].setdefault("suplemento-sp", []).append({"id": folheto["id"], "url": folheto["url"], "resultado": f"falhou: {folheto['erro']}", "lojas": [], "itens": 0})  # registra a falha honesta do suplemento
         else:  # suplemento com validade e páginas prontas
             tarefas.append((rede, folheto, folheto.get("urls")))  # junta o suplemento nas tarefas de conferência
