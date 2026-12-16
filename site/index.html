@@ -489,8 +489,30 @@ function salvarFavoritos(){localStorage.setItem('comparador-favoritos',JSON.stri
 // é um objeto {nome do produto: quantidade}. Assim a lista continua
 // lá mesmo fechando e abrindo a página, sem precisar de conta.
 const LISTA=JSON.parse(localStorage.getItem('comparador-lista')||'{}');
-// Guarda a lista de compras no aparelho.
-function salvarLista(){localStorage.setItem('comparador-lista',JSON.stringify(LISTA));}
+// Guarda a lista no aparelho e, logado, também na conta (tabela
+// lista_compras no servidor), para ela não sumir ao trocar de aparelho.
+let listaTimer=null;
+function salvarLista(){
+  localStorage.setItem('comparador-lista',JSON.stringify(LISTA));
+  clearTimeout(listaTimer);
+  listaTimer=setTimeout(async()=>{
+    try{ await fetch('lista',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({itens:LISTA})}); }catch(e){}
+  },400);
+}
+// Ao logar, junta a lista da conta com a deste aparelho (maior
+// quantidade de cada item) e guarda o resultado nos dois lugares.
+async function sincronizarLista(){
+  try{
+    const resp=await (await fetch('lista',{cache:'no-store'})).json();
+    if(!resp.logado) return;
+    for(const [nome,qtd] of Object.entries(resp.itens||{})){
+      LISTA[nome]=Math.max(LISTA[nome]||0,qtd);
+    }
+    localStorage.setItem('comparador-lista',JSON.stringify(LISTA));
+    await fetch('lista',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({itens:LISTA})});
+    if(typeof renderLista==='function') renderLista();
+  }catch(e){}
+}
 // Calcula quanto se economiza no item: diferença entre o maior e o menor preço.
 function economiaItem(item){const v=Object.values(item.precos||{}).filter(p=>p&&typeof p.preco==='number').map(p=>p.preco);return v.length>1?Math.max(...v)-Math.min(...v):0;}
 // Monta os botões do cartão: adicionar à lista, favoritar e compartilhar no WhatsApp.
@@ -875,7 +897,7 @@ async function forcarAtualizacao(){
       return;
     }
     if(!r.ok) throw new Error(resp.mensagem||('HTTP '+r.status));
-    status.textContent='Varredura completa rodando nos folhetos das 3 lojas… pode levar alguns minutos. A página atualiza sozinha quando terminar.';
+    status.textContent='Estou olhando os folhetos novos das lojas… pode levar alguns minutos. A página atualiza sozinha quando terminar.';
     const timer=setInterval(async()=>{
       try{
         const s=await (await fetch('atualizar/status',{cache:'no-store'})).json();
@@ -888,7 +910,7 @@ async function forcarAtualizacao(){
             await carregarDados();
             status.textContent='Varredura concluída e publicada: '+s.resultado.total+' produtos, '+s.resultado.com_preco_app+' preços no app. Histórico guardado no banco.';
           }else if(s.resultado){
-            status.textContent='Varredura concluída, mas a extração automática veio fraca ('+s.resultado.total+' produtos) e não substituiu os dados conferidos. Ela ficou gravada no banco para análise.';
+            status.textContent='Terminei de olhar os folhetos novos, mas a leitura não ficou confiável desta vez. Os preços que você está vendo continuam valendo, conferidos em '+(DADOS&&DADOS.atualizado_em?DADOS.atualizado_em:'data anterior')+'. Tente atualizar de novo mais tarde.';
           }
         }
       }catch(e){ /* tenta de novo no próximo ciclo */ }
@@ -1256,6 +1278,7 @@ async function carregarEu(){
   document.getElementById('menu-cadastro').classList.toggle('hidden',!!EU.logado);
   document.getElementById('menu-entrar').classList.toggle('hidden',!!EU.logado);
   if(EU.logado) document.getElementById('auth-ola').textContent=EU.nome;
+  if(EU.logado) sincronizarLista();
   // Quem já entrou não precisa ver o guia de 3 passos de novo.
   document.querySelector('.passos').classList.toggle('hidden',!!EU.logado);
 }
