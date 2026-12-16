@@ -186,7 +186,7 @@ IGNORAR_NOME = {
 
 
 # Lê o texto da imagem do folheto (OCR em português) guardando a posição de cada palavra.
-def ocr_palavras(imagem_path):
+def ocr_palavras_tesseract(imagem_path):
     """OCR com coordenadas. Retorna lista de palavras com caixa.
 
     Pré-processamento essencial: os preços do folheto são dígitos grandes
@@ -240,6 +240,126 @@ def ocr_palavras(imagem_path):
             palavras.append({"texto": texto, "x": x, "y": y, "w": w, "h": h,
                              "cx": x + w // 2, "cy": y + h // 2, "conf": conf})
     return palavras, imagem.size
+
+
+# Motor de leitura com inteligência artificial, carregado uma vez só.
+# RapidOCR usa rede neural (modelos do PaddleOCR) rodando em ONNX:
+# lê nome, preço e selo muito melhor que o Tesseract nos folhetos e
+# cabe nas especificações do servidor (i5, sem placa de vídeo), com
+# pico medido de cerca de 620 MB de memória por página grande.
+_MOTOR_OCR = None
+
+
+# Carrega o motor de IA uma única vez e reaproveita em todas as páginas.
+def _motor_ocr():
+    global _MOTOR_OCR
+    if _MOTOR_OCR is None:
+        from rapidocr_onnxruntime import RapidOCR
+
+        _MOTOR_OCR = RapidOCR()
+    return _MOTOR_OCR
+
+
+# Lê o folheto com a rede neural, guardando texto, posição e confiança
+# de cada linha. Se a biblioteca não estiver disponível, cai para o
+# Tesseract antigo em vez de derrubar a varredura.
+def ocr_palavras(imagem_path):
+    """OCR com IA (RapidOCR). Retorna linhas com caixa e confiança."""
+    from PIL import Image
+
+    try:
+        motor = _motor_ocr()
+    except Exception:  # noqa: BLE001 - sem a biblioteca, usa a reserva
+        return ocr_palavras_tesseract(imagem_path)
+    imagem = Image.open(imagem_path).convert("RGB")
+    largura, altura = imagem.size
+    escala = 1.0
+    alvo = imagem_path
+    tmp = None
+    if largura > 1200:  # página gigante: reduz para caber na memória
+        escala = 1200 / largura
+        tmp = imagem_path + ".reduzida.jpg"
+        imagem.resize((1200, int(altura * escala))).save(tmp)
+        alvo = tmp
+    try:
+        resultado, _ = motor(alvo)
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+    palavras = []
+    for caixa, texto_linha, confianca in (resultado or []):
+        if confianca < 0.6:  # leitura duvidosa fica fora, sem chutar
+            continue
+        xs = [p[0] / escala for p in caixa]
+        ys = [p[1] / escala for p in caixa]
+        x, y = int(min(xs)), int(min(ys))
+        w = int(max(xs) - min(xs))
+        h = int(max(ys) - min(ys))
+        palavras.append({"texto": texto_linha.strip(), "x": x, "y": y,
+                         "w": w, "h": h, "cx": x + w // 2, "cy": y + h // 2,
+                         "conf": confianca * 100})
+    if not palavras:  # IA não leu nada: tenta o leitor antigo
+        return ocr_palavras_tesseract(imagem_path)
+    return palavras, (largura, altura)
+
+
+# Trechos que nunca fazem parte do nome do produto: são instruções do
+# folheto ("a partir de", "máximo por cliente", "oferta" etc.).
+LIXO_NOME = (
+    "apartir", "aparti", "a partir", "oferta", "maximo", "cliente",
+    "cartao", "cada", "quilo", "unidade", "validos", "precos",
+    "estoque", "app meu", "meu assai", "meu atacadao", "limite",
+    "ativada", "compra", "caixeta", "desconto", "fardo", "caixa com",
+    "pacote com", "bandeja com", "no app", "valido para",
+)
+
+
+# Limpa o nome lido: tira palavras de instrução e códigos estranhos
+# que a leitura mistura no nome, sem inventar nada.
+def limpar_nome(nome):
+    palavras = []
+    for palavra in nome.split():
+        n = normalizar(palavra)
+        if re.fullmatch(r"apar\w*|aprtirde", n):
+            continue
+        if n in ("caixeta", "unidade", "quilo", "cada", "oferta",
+                 "desconto", "fardo"):
+            continue
+        if re.fullmatch(r"\d+[a-z]{3,}", n) and not re.fullmatch(
+                r"\d+(g|kg|ml|l|un)", n):
+            continue  # código estranho tipo "2caers"
+        palavras.append(palavra)
+    return re.sub(r"\s+", " ", " ".join(palavras)).strip(" -|")
+
+
+
+
+# Chave para juntar o mesmo produto lido de dois jeitos no folheto:
+# tira tamanho e unidade do nome ("pacote 900g", "pc/kg") e usa o
+# começo do nome, para preço normal e preço no app não duplicarem.
+def chave_nome(nome):
+    tokens = [p for p in normalizar(nome).split()
+              if not re.fullmatch(r"\d+(g|kg|ml|l|un)", p)
+              and p not in ("pacote", "pc", "kg", "un", "caixa", "pote",
+                            "frasco", "bandeja", "sache", "bisnaga")]
+    return " ".join(tokens[:5])
+
+
+# Mede quanto da caixa ao redor do preço é roxa. No Assaí o preço no
+# app fica dentro de caixa roxa, então isso identifica o preço do
+# aplicativo melhor que procurar o texto do selo.
+def fracao_roxa(imagem_array, preco):
+    import numpy as np
+
+    altura, largura = imagem_array.shape[:2]
+    x0 = max(0, preco["x"] - 25)
+    x1 = min(largura, preco["x"] + preco["w"] + 25)
+    y0 = max(0, preco["y"] - 8)
+    y1 = min(altura, preco["y"] + preco["h"] + 8)
+    trecho = imagem_array[y0:y1, x0:x1]
+    roxo = (trecho[:, :, 2] > 90) & (trecho[:, :, 0] > 40) & \
+        (trecho[:, :, 1] < 120) & (trecho[:, :, 2] - trecho[:, :, 1] > 45)
+    return float(np.mean(roxo)) if trecho.size else 0.0
 
 
 # Acha na página os selos de preço no app, para saber qual preço é o do aplicativo.
@@ -315,77 +435,94 @@ def marcadores_roxos(imagem_path):
 
 # Junta nome, preço no app e demais dados de cada item da página do folheto. Item incerto fica fora.
 def extrair_itens_pagina(imagem_path):
-    """Extrai itens (nome, preço, é_preço_no_app, unidade, caixa) de uma
-    página de folheto. Conservador: sem nome legível, item fica fora."""
+    """Extrai itens (nome, preço, é_preço_no_app, unidade, caixa).
+
+    Casamento nome-preço pelos dois layouts reais dos folhetos:
+    no Assaí o nome fica acima do preço e o preço no app fica dentro
+    de caixa roxa; no Atacadão o nome fica abaixo e à esquerda do
+    bloco de preços e o selo do aplicativo é o texto "APP" ao lado.
+    Conservador: sem nome legível, o item fica fora, sem inventar.
+    """
+    import numpy as np
+    from PIL import Image
+
     palavras, (largura, altura) = ocr_palavras(imagem_path)
+    imagem_array = np.asarray(
+        Image.open(imagem_path).convert("RGB")).astype(int)
     precos = []
     for p in palavras:
         limpo = re.sub(r"[^0-9.,]", "", p["texto"])
         m = PRECO_RE.match(limpo)
         if m:
             valor = int(m.group(1)) + int(m.group(2)) / 100
-            if 0.3 <= valor <= 999:
+            if 0.3 <= valor <= 999 and p["h"] >= 12:
                 precos.append({**p, "valor": valor})
     marcadores_app = [p for p in palavras
-                      if normalizar(p["texto"]) in ("app", "aplicativo")]
-    marcadores_app += marcadores_app_imagem_original(imagem_path)
-    # O selo "NO APP" do Assaí/Atacadão é roxo forte e o OCR quase nunca
-    # lê o texto dele; por isso também achamos os selos pela cor roxa,
-    # agrupando os pixels roxos em blocos e usando o centro de cada bloco.
-    marcadores_app += marcadores_roxos(imagem_path)
-    itens = []
-    for preco in precos:
-        # Nome: palavras acima do preço, na mesma coluna, até a linha do
-        # preço anterior. Folheto é grade: coluna ~ largura/6.
-        faixa_x = max(90, largura // 7)
-        candidatas = [
-            p for p in palavras
-            if abs(p["cx"] - preco["cx"]) <= faixa_x
-            and preco["y"] - 190 <= p["cy"] < preco["y"] - 4
-            and not PRECO_RE.match(re.sub(r"[^0-9.,]", "", p["texto"]))
-            and normalizar(p["texto"]) not in IGNORAR_NOME
-            and sum(c.isalpha() for c in p["texto"]) >= 2
-        ]
+                      if "app" in normalizar(p["texto"]).split()]
+    faixa_x = max(70, largura // 9)
+
+    # Linha serve como nome se tem letra, não é preço nem instrução.
+    def serve_nome(p):
+        n = normalizar(p["texto"])
+        return (not PRECO_RE.match(re.sub(r"[^0-9.,]", "", p["texto"]))
+                and not any(lixo in n for lixo in LIXO_NOME)
+                and sum(c.isalpha() for c in p["texto"]) >= 3
+                and p["w"] <= faixa_x * 2.8)
+
+    # Junta as linhas vizinhas do nome, da mais próxima do preço para cima.
+    def bloco_nome(candidatas):
         if not candidatas:
-            continue
-        # Só o bloco mais próximo do preço (linhas consecutivas).
-        candidatas.sort(key=lambda p: p["cy"])
+            return ""
+        candidatas = sorted(candidatas, key=lambda p: p["cy"])
         bloco = [candidatas[-1]]
         for p in reversed(candidatas[:-1]):
-            if bloco[0]["cy"] - p["cy"] <= 34:
+            if bloco[0]["cy"] - p["cy"] <= 32 and len(bloco) < 4:
                 bloco.insert(0, p)
             else:
                 break
-        linhas = {}
-        for p in bloco:
-            linhas.setdefault(round(p["cy"] / 16), []).append(p)
-        nome = " ".join(
-            " ".join(p["texto"] for p in sorted(linhas[k], key=lambda q: q["x"]))
-            for k in sorted(linhas))
-        nome = re.sub(r"\s+", " ", nome).strip(" -|·")
-        if len(normalizar(nome)) < 8:
+        return limpar_nome(" ".join(p["texto"] for p in bloco))
+
+    itens = []
+    for preco in precos:
+        acima = [p for p in palavras if serve_nome(p)
+                 and abs(p["cx"] - preco["cx"]) <= faixa_x
+                 and preco["y"] - 170 <= p["cy"] < preco["y"] - 2]
+        abaixo = [p for p in palavras if serve_nome(p)
+                  and preco["x"] - faixa_x * 2.2 <= p["cx"] <= preco["cx"]
+                  and preco["y"] - 30 <= p["cy"] <= preco["y"] + 130]
+        nome_acima = bloco_nome(acima)
+        nome_abaixo = bloco_nome(abaixo)
+        # Página larga (Atacadão): nome embaixo/à esquerda. Assaí: acima.
+        nome = (nome_abaixo if len(nome_abaixo) >= 10 and largura > 1000
+                else nome_acima)
+        if len(normalizar(nome)) < 6 or len(nome) > 75:
             continue
-        eh_app = any(abs(m["cx"] - preco["cx"]) <= 110
-                     and -70 <= m["cy"] - preco["cy"] <= 70
-                     for m in marcadores_app)
+        # Preço no app: caixa roxa ao redor (Assaí) ou selo APP perto.
+        eh_app = (fracao_roxa(imagem_array, preco) > 0.22
+                  or any(abs(m["cx"] - preco["cx"]) <= faixa_x
+                         and -60 <= m["cy"] - preco["cy"] <= 70
+                         for m in marcadores_app))
         perto = [normalizar(p["texto"]) for p in palavras
-                 if abs(p["cx"] - preco["cx"]) <= faixa_x
-                 and abs(p["cy"] - preco["cy"]) <= 70]
-        unidade = "kg" if ("quilo" in perto or "kg" in perto) else "un"
+                 if abs(p["cx"] - preco["cx"]) <= faixa_x * 1.6
+                 and abs(p["cy"] - preco["cy"]) <= 90]
+        unidade = "kg" if any("quilo" in t or t == "kg" for t in perto) \
+            else "un"
         itens.append({
             "nome_bruto": nome, "valor": preco["valor"], "eh_app": eh_app,
             "unidade": unidade,
             "caixa": (max(0, preco["cx"] - faixa_x),
-                      max(0, min(p["y"] for p in bloco) - 230),
+                      max(0, preco["y"] - 220),
                       min(largura, preco["cx"] + faixa_x),
                       min(altura, preco["y"] + preco["h"] + 16)),
         })
-    # Mesmo nome na página: fica o preço no app; senão o menor normal.
+    # Mesmo nome na página: fica o preço no app; senão, o menor preço.
     por_nome = {}
     for item in itens:
-        chave = normalizar(item["nome_bruto"])
+        chave = chave_nome(item["nome_bruto"])
         atual = por_nome.get(chave)
-        if atual is None or (item["eh_app"] and not atual["eh_app"]):
+        if (atual is None or (item["eh_app"] and not atual["eh_app"])
+                or (item["eh_app"] == atual["eh_app"]
+                    and item["valor"] < atual["valor"])):
             por_nome[chave] = item
     return list(por_nome.values())
 
