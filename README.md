@@ -65,7 +65,24 @@ Catálogo online ───────┘   (OCR +        (histórico)   (compar
    texto da imagem (OCR/visão) e grava com a fonte identificada —
    `Instagram @perfil · post de DD/MM/AAAA` — e o link do post. Post sem
    preço legível não gera item.
-4. **Trava de qualidade**: se a extração vier fraca, a varredura é
+4. **Velocidade sem reler folheto**: lojas coletadas em paralelo
+   controlado (3 por vez), leitura de página guardada no banco pelo
+   resumo do conteúdo (`cache_ocr_pagina` — folheto de vários dias ou
+   mesmo folheto em várias lojas é lido uma vez só), download
+   reaproveitado, foto buscada só para produto sem foto e gravação no
+   banco em lote, numa transação só. O tempo de cada etapa fica no
+   registro da varredura.
+5. **Histórico em aba própria** na página e no app: dias anteriores,
+   gráfico de linhas (Y = preço em R$, X = dia, uma linha por loja) e
+   veredito promoção x marketing pela mediana dos dias anteriores no
+   mesmo mercado — preço antigo nunca é chamado de “hoje”, e sem 3 dias
+   anteriores o programa diz que ainda está juntando histórico. Logado,
+   o histórico mostra só as lojas selecionadas.
+6. **Carga histórica única** (`carga_historica.py`, fora da varredura
+   comum): folhetos dos últimos 2 meses só para popular o banco, com
+   pré-filtro barato pelo rodapé e decisão guardada — rodar de novo não
+   duplica nem relê o que já foi conferido.
+7. **Trava de qualidade**: se a extração vier fraca, a varredura é
    gravada no banco mas **não é publicada** — a página mantém os
    últimos dados conferidos.
 
