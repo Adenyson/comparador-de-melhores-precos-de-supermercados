@@ -324,8 +324,8 @@ def dados_publicados(conn):
             "MAX(o.unidade) AS unidade FROM ofertas o "  # unidade do preço guardado
             "JOIN produtos p ON p.id = o.produto_id "  # junta o cadastro do produto
             "WHERE o.varredura_id IN (SELECT id FROM varreduras WHERE publicada AND origem LIKE 'historico%' UNION SELECT MAX(id) FROM varreduras WHERE (publicada AND origem NOT LIKE 'historico%') OR origem='catalogo-online' GROUP BY iniciada_em::date, origem='catalogo-online') "  # só a última varredura de cada dia, sem duplicar preço
-            "WHERE o.preco_app IS NOT NULL "
-            "GROUP BY p.nome, p.area, p.categoria, p.imagem, o.loja_id, "
+            "AND o.preco_app IS NOT NULL "  # só preço no app entra no histórico
+            "GROUP BY p.nome, p.area, p.categoria, p.imagem, o.loja_id, "  # um ponto por produto, loja e dia
             "o.data ORDER BY p.nome, o.data")
         historico = {}
         historico_meta = {}
