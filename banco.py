@@ -273,7 +273,7 @@ def dados_publicados(conn):
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(
             "SELECT id, iniciada_em, detalhes FROM varreduras "
-            "WHERE publicada AND origem NOT LIKE %s ORDER BY id DESC LIMIT 1", ("historico-recuperado%",))
+            "WHERE publicada AND origem NOT LIKE %s ORDER BY id DESC LIMIT 1", ("historico-%",))
         varredura = cur.fetchone()
         if not varredura:
             return None
