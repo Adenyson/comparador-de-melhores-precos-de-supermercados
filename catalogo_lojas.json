@@ -108,5 +108,29 @@
     "regiao": "Jardim São Francisco, São Paulo/SP",
     "uf": "SP",
     "url_folhetos": "https://www.tendaatacado.com.br/"
+  },
+  {
+    "bairro": "Jardim da Glória",
+    "cidade": "Taboão da Serra",
+    "endereco": "Av. Caetano Barrella, 68",
+    "fonte_url": "https://www.instagram.com/westboi_oficial",
+    "instagram": "westboi_oficial",
+    "nome": "West Boi Caetano Barrella",
+    "rede": "West Boi",
+    "regiao": "Taboão da Serra/SP",
+    "uf": "SP",
+    "url_folhetos": null
+  },
+  {
+    "bairro": "Centro",
+    "cidade": "Penedo",
+    "endereco": "Travessa Campos Teixeira, 114",
+    "fonte_url": "https://www.instagram.com/mercadosantosolv",
+    "instagram": "mercadosantosolv",
+    "nome": "Mercado Santos",
+    "rede": "Mercado Santos",
+    "regiao": "Penedo/AL",
+    "uf": "AL",
+    "url_folhetos": null
   }
 ]
