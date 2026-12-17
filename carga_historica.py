@@ -198,8 +198,7 @@ def importar(conn, rede, folheto, caminhos, loja_ids):  # importa os itens do fo
 def conferir_folheto(rede, folheto, candidatas_rede, urls_prontas=None):  # confere um folheto antigo com pré-filtro, importando só com prova do rodapé
     conn = banco.conectar()  # conexão própria deste fio de conferência
     try:  # garante fechar a conexão no fim, mesmo com erro
-        banco.garantir_schema(conn)  # garante as tabelas uma vez só nesta conexão
-        guardada = decisao_guardada(conn, rede, folheto["id"])  # decisão guardada deste folheto, quando existe
+        guardada = decisao_guardada(conn, rede, folheto["id"])  # decisão guardada, tabelas já garantidas no começo da carga  # decisão guardada deste folheto, quando existe
         if guardada:  # folheto já conferido antes, pula sem baixar nem ler
             return {"id": str(folheto["id"]), "inicio": str(folheto["inicio"]), "fim": str(folheto["fim"]), "url": folheto["url"], **guardada}  # devolve a decisão guardada como resultado
         urls = urls_prontas if urls_prontas is not None else paginas_do_folheto(rede, folheto)  # endereços das páginas do folheto
@@ -304,6 +303,7 @@ def main():  # roda a carga histórica única inteira e mede o tempo
     with conn.cursor() as cur:  # abre o cursor das decisões guardadas do suplemento
         cur.execute("SELECT folheto_id, resultado, lojas, itens FROM carga_historica_registro WHERE folheto_id LIKE 'portafolhetos-%' AND resultado NOT LIKE 'falhou%'")  # decisões guardadas do suplemento, sem as falhas
         pulados_suplemento = {linha[0]: {"resultado": linha[1], "lojas": linha[2], "itens": linha[3], "pulado": True} for linha in cur.fetchall()}  # suplementos já decididos, para pular sem baixar
+    conn.commit()  # fecha a transação da procura para não travar os fios de conferência
     for rede, folheto in folhetos_suplemento(pulados_suplemento):  # passa pelos folhetos do suplemento
         if folheto.get("pulado"):  # suplemento já decidido, entra no relatório sem baixar nem ler
             relatorio["redes"].setdefault("suplemento-sp", []).append({"id": folheto["id"], "url": folheto["url"], **folheto["pulado"]})  # registra o suplemento pulado no relatório

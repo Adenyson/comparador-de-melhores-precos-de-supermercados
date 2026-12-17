@@ -661,8 +661,7 @@ def _itens_das_paginas(paginas):  # devolve os itens de cada página, reaproveit
     try:  # tenta buscar as leituras guardadas no banco
         conn = banco.conectar()  # abre uma conexão só para buscar e guardar leituras
         try:  # garante fechar a conexão no fim, mesmo com erro
-            banco.garantir_schema(conn)  # garante as tabelas uma vez só, nunca por página
-            with conn.cursor() as cur:  # abre o cursor da busca em lote
+            with conn.cursor() as cur:  # abre o cursor da busca em lote, tabelas já garantidas no começo da varredura
                 cur.execute("SELECT sha256, itens FROM cache_ocr_pagina WHERE sha256 = ANY(%s)", (list(set(resumos.values())),))  # busca de uma vez as leituras guardadas destas páginas
                 guardadas = dict(cur.fetchall())  # leituras guardadas, por resumo do conteúdo
             for pagina, resumo in resumos.items():  # passa por cada página pedida
