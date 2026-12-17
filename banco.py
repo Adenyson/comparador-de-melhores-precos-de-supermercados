@@ -160,6 +160,11 @@ CREATE TABLE IF NOT EXISTS carga_historica_registro ( -- decisão guardada de ca
     PRIMARY KEY (rede, folheto_id) -- cada folheto antigo é conferido uma vez só
 ); -- fim da tabela da carga histórica
 ALTER TABLE produtos ADD COLUMN IF NOT EXISTS chave_identidade TEXT; -- chave do tipo, da marca e da medida do produto
+ALTER TABLE produtos ADD COLUMN IF NOT EXISTS produto TEXT; -- tipo do produto separado da marca
+ALTER TABLE produtos ADD COLUMN IF NOT EXISTS marca TEXT; -- marca separada do tipo do produto
+ALTER TABLE produtos ADD COLUMN IF NOT EXISTS tamanho TEXT; -- tamanho, peso ou volume separado
+ALTER TABLE produtos ADD COLUMN IF NOT EXISTS imagem_origem TEXT; -- procedência da foto: mapa auditado, catálogo oficial ou nenhuma
+ALTER TABLE produtos ADD COLUMN IF NOT EXISTS imagem_url TEXT; -- endereço de origem da foto verificada
 CREATE INDEX IF NOT EXISTS idx_produtos_chave ON produtos (chave_identidade); -- busca rápida pela chave de identidade
 CREATE INDEX IF NOT EXISTS idx_ofertas_data ON ofertas (data);
 CREATE INDEX IF NOT EXISTS idx_ofertas_produto ON ofertas (produto_id, data);
@@ -248,22 +253,24 @@ def garantir_schema(conn):  # garante as tabelas uma vez por processo, sem trava
 
 
 # Procura o produto pelo nome padronizado; se não existir, cadastra e devolve o identificador dele.
-def produto_id(conn, nome, area, categoria, imagem, data):
+def produto_id(conn, nome, area, categoria, imagem, data, imagem_origem=None, imagem_url=None):  # cadastra produto com procedência da foto
     nome_norm = normalizar(nome)
     with conn.cursor() as cur:
         cur.execute(
             """
-            INSERT INTO produtos (nome, nome_norm, area, categoria, imagem, primeira_vez, ultima_vez, chave_identidade) -- cadastro com a chave tipo e marca
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s) -- valores do cadastro do produto
+            INSERT INTO produtos (nome, nome_norm, area, categoria, imagem, primeira_vez, ultima_vez, chave_identidade, imagem_origem, imagem_url, produto, marca, tamanho) -- cadastro com produto, marca e tamanho separados automaticamente
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) -- valores do cadastro do produto
             ON CONFLICT (nome_norm) DO UPDATE SET -- mesmo nome padronizado atualiza o cadastro
-                chave_identidade = EXCLUDED.chave_identidade, -- chave tipo e marca sempre atualizada
+                chave_identidade = EXCLUDED.chave_identidade, produto = EXCLUDED.produto, marca = EXCLUDED.marca, tamanho = EXCLUDED.tamanho, -- casamento automático sempre atualizado
                 area = EXCLUDED.area,
                 categoria = COALESCE(EXCLUDED.categoria, produtos.categoria),
-                imagem = COALESCE(EXCLUDED.imagem, produtos.imagem),
+                imagem = CASE WHEN EXCLUDED.imagem_origem IS NOT NULL THEN EXCLUDED.imagem ELSE produtos.imagem END, -- só foto verificada substitui a guardada
+                imagem_origem = COALESCE(EXCLUDED.imagem_origem, produtos.imagem_origem), -- procedência da foto verificada
+                imagem_url = COALESCE(EXCLUDED.imagem_url, produtos.imagem_url), -- origem da foto verificada
                 ultima_vez = GREATEST(produtos.ultima_vez, EXCLUDED.ultima_vez)
             RETURNING id
             """,
-            (nome, nome_norm, area, categoria, imagem, data, data, identidade.chave_identidade(nome)),  # valores com a chave tipo e marca do nome
+            (nome, nome_norm, area, categoria, imagem, data, data, identidade.chave_identidade(nome), imagem_origem, imagem_url, identidade.separar_produto_marca_limpo(nome)[0], identidade.separar_produto_marca_limpo(nome)[1], identidade.tamanho_exibicao(nome)),  # produto, marca e tamanho separados pelo sistema
         )
         return cur.fetchone()[0]
 
@@ -273,10 +280,10 @@ def produtos_em_lote(cur, produtos, data):  # grava os produtos em lote e devolv
     unicos = {}  # guarda um produto por nome padronizado, sem repetir na mesma gravação
     for item in produtos:  # passa por cada produto da lista recebida
         unicos.setdefault(normalizar(item["nome"]), item)  # primeiro produto de cada nome fica valendo
-    linhas = [(item["nome"], nome_norm, item.get("area", "mercado"), item.get("categoria"), item.get("imagem"), data, data, identidade.chave_identidade(item["nome"])) for nome_norm, item in unicos.items()]  # linhas com a chave tipo e marca de cada produto  # monta as linhas dos produtos para gravar de uma vez
+    linhas = [(item["nome"], nome_norm, item.get("area", "mercado"), item.get("categoria"), item.get("imagem"), data, data, identidade.chave_identidade(item["nome"]), item.get("imagem_origem"), item.get("imagem_url"), identidade.separar_produto_marca_limpo(item["nome"])[0], identidade.separar_produto_marca_limpo(item["nome"])[1], identidade.tamanho_exibicao(item["nome"])) for nome_norm, item in unicos.items()]  # produto, marca e tamanho automáticos em cada linha  # linhas com procedência da foto  # linhas com a chave tipo e marca de cada produto  # monta as linhas dos produtos para gravar de uma vez
     if not linhas:  # lista vazia não grava nada
         return {}  # devolve mapa vazio quando não há produto
-    gravados = psycopg2.extras.execute_values(cur, "INSERT INTO produtos (nome, nome_norm, area, categoria, imagem, primeira_vez, ultima_vez, chave_identidade) VALUES %s ON CONFLICT (nome_norm) DO UPDATE SET chave_identidade=EXCLUDED.chave_identidade, area=EXCLUDED.area, categoria=COALESCE(EXCLUDED.categoria, produtos.categoria), imagem=COALESCE(EXCLUDED.imagem, produtos.imagem), ultima_vez=GREATEST(produtos.ultima_vez, EXCLUDED.ultima_vez) RETURNING nome_norm, id", linhas, fetch=True)  # grava todos os produtos numa consulta só e recebe os identificadores
+    gravados = psycopg2.extras.execute_values(cur, "INSERT INTO produtos (nome, nome_norm, area, categoria, imagem, primeira_vez, ultima_vez, chave_identidade, imagem_origem, imagem_url, produto, marca, tamanho) VALUES %s ON CONFLICT (nome_norm) DO UPDATE SET chave_identidade=EXCLUDED.chave_identidade, produto=EXCLUDED.produto, marca=EXCLUDED.marca, tamanho=EXCLUDED.tamanho, area=EXCLUDED.area, categoria=COALESCE(EXCLUDED.categoria, produtos.categoria), imagem=CASE WHEN EXCLUDED.imagem_origem IS NOT NULL THEN EXCLUDED.imagem ELSE produtos.imagem END, imagem_origem=COALESCE(EXCLUDED.imagem_origem, produtos.imagem_origem), imagem_url=COALESCE(EXCLUDED.imagem_url, produtos.imagem_url), ultima_vez=GREATEST(produtos.ultima_vez, EXCLUDED.ultima_vez) RETURNING nome_norm, id", linhas, fetch=True)  # grava todos os produtos numa consulta só e recebe os identificadores
     return dict(gravados)  # devolve o mapa de nome padronizado para identificador
 
 
@@ -355,40 +362,50 @@ def reprocessar_identidade(conn):  # regrava a chave tipo e marca de todos os pr
     with conn.cursor() as cur:  # abre o cursor do reprocessamento
         cur.execute("SELECT id, nome FROM produtos")  # todos os produtos já guardados no banco
         linhas = cur.fetchall()  # produtos guardados para reprocessar
-        valores = [(identidade.chave_identidade(nome), produto_id) for produto_id, nome in linhas]  # chave tipo e marca de cada produto
-        psycopg2.extras.execute_batch(cur, "UPDATE produtos SET chave_identidade=%s WHERE id=%s", valores, page_size=500)  # regrava as chaves em lote
+        valores = [(identidade.chave_identidade(nome), identidade.separar_produto_marca_limpo(nome)[0], identidade.separar_produto_marca_limpo(nome)[1], identidade.tamanho_exibicao(nome), produto_id) for produto_id, nome in linhas]  # chave, produto, marca e tamanho de cada produto
+        psycopg2.extras.execute_batch(cur, "UPDATE produtos SET chave_identidade=%s, produto=%s, marca=%s, tamanho=%s WHERE id=%s", valores, page_size=500)  # regrava produto, marca e tamanho em lote
     conn.commit()  # confirma o reprocessamento inteiro de uma vez
     return len(valores)  # devolve quantos produtos foram reprocessados
 def historico_do_produto(conn, nome, usuario_id=None):  # tabela do histórico separada em produto, marca, loja, data e preço no app
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:  # abre o cursor da tabela do histórico
         filtro_usuario = "JOIN usuario_lojas ul ON ul.loja_id=o.loja_id AND ul.usuario_id=%s " if usuario_id else ""  # logado só vê as lojas que selecionou
         parametros = (usuario_id,) if usuario_id else ()  # parâmetro do usuário logado, quando existe
-        cur.execute("SELECT p.nome AS produto_nome, o.loja_id, l.nome AS loja, o.data, o.preco_app, o.unidade FROM ofertas o JOIN produtos p ON p.id=o.produto_id JOIN lojas l ON l.id=o.loja_id " + filtro_usuario + "WHERE o.preco_app IS NOT NULL AND o.varredura_id IN (SELECT id FROM varreduras WHERE publicada AND origem LIKE 'historico%%' UNION SELECT MAX(id) FROM varreduras WHERE publicada AND origem NOT LIKE 'historico%%' GROUP BY iniciada_em::date) ORDER BY o.data, l.nome", parametros)  # preços no app válidos de todos os dias guardados
+        cur.execute("SELECT p.nome AS produto_nome, o.loja_id, l.nome AS loja, o.data, o.preco_app, o.sem_preco_app, o.unidade FROM ofertas o JOIN produtos p ON p.id=o.produto_id JOIN lojas l ON l.id=o.loja_id " + filtro_usuario + "WHERE (o.preco_app IS NOT NULL OR o.sem_preco_app) AND o.varredura_id IN (SELECT id FROM varreduras WHERE publicada AND origem LIKE 'historico%%' UNION SELECT MAX(id) FROM varreduras WHERE publicada AND origem NOT LIKE 'historico%%' GROUP BY iniciada_em::date) ORDER BY o.data, l.nome", parametros)  # preços no app válidos de todos os dias guardados
         linhas = cur.fetchall()  # linhas de preço no app guardadas
     variantes = {}  # variante de nome para os pontos dela por loja e dia
     nomes_loja = {}  # identificador da loja para o nome dela
     for linha in linhas:  # passa pelas linhas de preço guardadas
         nomes_loja[linha["loja_id"]] = linha["loja"]  # guarda o nome da loja
-        variante = variantes.setdefault(linha["produto_nome"], {"pontos": {}})  # variante de nome desta linha
-        por_dia = variante["pontos"].setdefault(linha["loja_id"], {})  # dias guardados desta loja
+        if not identidade.nome_valido(linha["produto_nome"]):  # fragmento fora da tabela
+            continue  # pula fragmento de leitura
+        variante = variantes.setdefault(linha["produto_nome"], {"pontos": {}, "sem_preco": set()})  # variante de nome desta linha
         dia = linha["data"].isoformat()  # dia do preço guardado
+        if linha["preco_app"] is None:  # dia guardado sem preço no app
+            variante["sem_preco"].add((linha["loja_id"], dia))  # guarda o dia sem preço no app
+            continue  # sem preço não vira ponto do gráfico
+        por_dia = variante["pontos"].setdefault(linha["loja_id"], {})  # dias guardados desta loja
         ponto = (float(linha["preco_app"]), linha["unidade"])  # preço no app e unidade do dia
         if dia not in por_dia or ponto[0] < por_dia[dia][0]:  # menor preço no app do dia fica valendo
             por_dia[dia] = ponto  # guarda o menor preço no app do dia
     grupos = agrupar_variantes(variantes.keys())  # grupos tipo e marca de todas as variantes
     grupo = grupo_do_nome(nome, grupos)  # grupo tipo e marca do produto pedido
     if not grupo:  # produto sem histórico casado com segurança
-        produto, marca = identidade.separar_tipo_marca(nome)  # produto e marca do nome pedido
-        return {"produto": produto, "marca": marca, "nome": nome, "historico": []}  # tabela vazia honesta, sem inventar preço
-    canonico = identidade.nome_mais_limpo([(variante, max(dia for por_dia in variantes[variante]["pontos"].values() for dia in por_dia)) for variante in grupo])  # nome mais limpo do grupo para mostrar
-    produto, marca = identidade.separar_tipo_marca(canonico)  # produto e marca separados do grupo
+        produto, marca = identidade.separar_produto_marca_limpo(nome)  # produto e marca do nome pedido
+        return {"produto": produto, "marca": marca, "tamanho": identidade.tamanho_exibicao(nome), "nome": nome, "historico": []}  # tabela vazia honesta, sem inventar preço
+    canonico = identidade.nome_mais_limpo([(variante, max([dia for por_dia in variantes[variante]["pontos"].values() for dia in por_dia] + [dia for _loja, dia in variantes[variante].get("sem_preco", set())] or ["1970-01-01"])) for variante in grupo])  # nome limpo mesmo só com dia sem preço  # nome mais limpo do grupo para mostrar
+    produto, marca = identidade.separar_produto_marca_limpo(canonico)  # produto e marca separados do grupo
     serie = serie_do_grupo(grupo, variantes)  # série do grupo separada por loja e dia
     tabela = []  # linhas da tabela do histórico deste produto e desta marca
     for loja_id, por_dia in serie.items():  # passa pelas lojas da série, sem misturar loja
         for dia, ponto in por_dia.items():  # passa pelos dias guardados desta loja
-            tabela.append({"produto": produto, "marca": marca, "loja": nomes_loja[loja_id], "data": dia, "preco_app": ponto[0], "unidade": ponto[1]})  # linha produto, marca, loja, data e preço no app
+            tabela.append({"produto": produto, "marca": marca, "tamanho": identidade.tamanho_exibicao(canonico), "loja": nomes_loja[loja_id], "data": dia, "preco_app": ponto[0], "unidade": ponto[1]})  # linha produto, marca, loja, data e preço no app
+    dias_com_preco = {(linha["loja"], linha["data"]) for linha in tabela}  # dias que já têm preço no app na tabela
+    for variante in grupo:  # passa pelas variantes do grupo
+        for loja_id, dia in variantes[variante].get("sem_preco", set()):  # passa pelos dias sem preço no app
+            if (nomes_loja[loja_id], dia) not in dias_com_preco:  # dia sem preço não duplica dia com preço
+                tabela.append({"produto": produto, "marca": marca, "tamanho": identidade.tamanho_exibicao(canonico), "loja": nomes_loja[loja_id], "data": dia, "preco_app": None, "unidade": None})  # linha honesta sem preço no app
     tabela.sort(key=lambda linha: (linha["data"], linha["loja"]))  # tabela em ordem de data e de loja
-    return {"produto": produto, "marca": marca, "nome": canonico, "historico": tabela}  # devolve a tabela separada por produto, marca, loja e dia
+    return {"produto": produto, "marca": marca, "tamanho": identidade.tamanho_exibicao(canonico), "nome": canonico, "historico": tabela}  # devolve a tabela separada por produto, marca, loja e dia
 
 # Monta os dados que a página mostra a partir da última varredura publicada, incluindo série histórica de cada item para o gráfico de linha.
 def dados_publicados(conn):
@@ -402,7 +419,7 @@ def dados_publicados(conn):
             return None
         cur.execute(
             """
-            SELECT p.nome, p.area, p.categoria, p.imagem, o.loja_id,
+            SELECT p.nome, p.area, p.categoria, p.imagem, p.imagem_origem, o.loja_id,
                    o.preco_app, o.sem_preco_app, o.unidade, o.por_kg,
                    o.por_litro, o.validade_texto, o.nota
             FROM ofertas o JOIN produtos p ON p.id = o.produto_id
@@ -413,33 +430,37 @@ def dados_publicados(conn):
         # Produtos da varredura sem nenhuma oferta (ex.: referências de
         # limpeza fora do folheto) entram pelo registro de presença:
         cur.execute(
-            "SELECT p.nome AS produto, p.area, p.categoria, p.imagem, "  # nome, área, categoria e foto do produto do histórico
+            "SELECT p.nome AS produto, p.area, p.categoria, p.imagem, p.imagem_origem, "  # nome, área, categoria e foto do produto do histórico
             "o.loja_id, o.data, MIN(o.preco_app) AS preco, "  # loja, dia e menor preço no app daquele dia
             "MAX(o.unidade) AS unidade FROM ofertas o "  # unidade do preço guardado
             "JOIN produtos p ON p.id = o.produto_id "  # junta o cadastro do produto
             "WHERE o.varredura_id IN (SELECT id FROM varreduras WHERE publicada AND origem LIKE 'historico%' UNION SELECT MAX(id) FROM varreduras WHERE (publicada AND origem NOT LIKE 'historico%') OR origem='catalogo-online' GROUP BY iniciada_em::date, origem='catalogo-online') "  # só a última varredura de cada dia, sem duplicar preço
-            "AND o.preco_app IS NOT NULL "  # só preço no app entra no histórico
-            "GROUP BY p.nome, p.area, p.categoria, p.imagem, o.loja_id, "  # um ponto por produto, loja e dia
-            "o.data ORDER BY p.nome, o.data")
+            "AND (o.preco_app IS NOT NULL OR o.sem_preco_app) "  # preço no app e dia sem preço entram no histórico
+            "GROUP BY p.nome, p.area, p.categoria, p.imagem, p.imagem_origem, o.loja_id, "  # um ponto por produto, loja e dia
+            "o.data, o.sem_preco_app ORDER BY p.nome, o.data")  # separa dia com preço e sem preço
         variantes = {}  # variante de nome para área, categoria, foto e pontos por loja e dia
         for linha in cur.fetchall():  # passa pelas linhas de preço no app guardadas
-            variante = variantes.setdefault(linha["produto"], {"area": linha["area"], "categoria": linha["categoria"], "imagem": linha["imagem"], "pontos": {}})  # variante de nome desta linha
-            if linha["imagem"]:  # variante com foto guardada
-                variante["imagem"] = linha["imagem"]  # guarda a foto da variante
+            variante = variantes.setdefault(linha["produto"], {"area": linha["area"], "categoria": linha["categoria"], "imagem": linha["imagem"] if linha.get("imagem_origem") else None, "pontos": {}})  # só foto verificada entra no histórico  # variante de nome desta linha
+            if linha["imagem"] and linha.get("imagem_origem"):  # variante com foto verificada
+                variante["imagem"] = linha["imagem"]  # guarda a foto verificada da variante
+            dia = linha["data"].isoformat()  # dia guardado
+            if linha["preco"] is None:  # dia sem preço no app, como Aurora na captura
+                variante.setdefault("sem_preco", set()).add((linha["loja_id"], dia))  # guarda dia sem preço para a tabela
+                continue  # sem preço não vira ponto do gráfico
             por_dia = variante["pontos"].setdefault(linha["loja_id"], {})  # dias guardados desta loja
-            dia = linha["data"].isoformat()  # dia do preço guardado
             ponto = (float(linha["preco"]), linha["unidade"])  # preço no app e unidade do dia
             if dia not in por_dia or ponto[0] < por_dia[dia][0]:  # menor preço no app do dia fica valendo
                 por_dia[dia] = ponto  # guarda o menor preço no app do dia
+        variantes = {nome: dados for nome, dados in variantes.items() if identidade.nome_valido(nome)}  # fragmento e instrução fora do histórico
         grupos = agrupar_variantes(variantes.keys())  # grupos do mesmo tipo e da mesma marca entre os dias
         historico_por_grupo = []  # série, nome limpo e produto e marca de cada grupo
         historico_por_nome = {}  # nome de variante para a série do grupo dela
         cobertura_por_dia = {}  # dia para produtos e preços guardados nele
         for grupo in grupos:  # passa pelos grupos tipo e marca
             serie = serie_do_grupo(grupo, variantes)  # série do grupo separada por loja e dia
-            canonico = identidade.nome_mais_limpo([(variante, max(dia for por_dia in variantes[variante]["pontos"].values() for dia in por_dia)) for variante in grupo])  # nome mais limpo do grupo para mostrar
-            produto, marca = identidade.separar_tipo_marca(canonico)  # produto e marca separados do grupo
-            historico_por_grupo.append({"grupo": grupo, "serie": serie, "canonico": canonico, "produto": produto, "marca": marca})  # guarda o grupo montado
+            canonico = identidade.nome_mais_limpo([(variante, max([dia for por_dia in variantes[variante]["pontos"].values() for dia in por_dia] + [dia for _loja, dia in variantes[variante].get("sem_preco", set())] or ["1970-01-01"])) for variante in grupo])  # nome limpo mesmo só com dia sem preço  # nome mais limpo do grupo para mostrar
+            produto, marca = identidade.separar_produto_marca_limpo(canonico)  # produto e marca separados do grupo
+            historico_por_grupo.append({"grupo": grupo, "serie": serie, "canonico": canonico, "canonico_bruto": grupo[0], "produto": produto, "marca": marca})  # nome limpo e variante bruta do grupo  # guarda o grupo montado
             for variante in grupo:  # passa pelas variantes de nome do grupo
                 historico_por_nome[variante] = historico_por_grupo[-1]  # variante aponta para a série do grupo dela
             for loja_id, por_dia in serie.items():  # passa pelas lojas da série do grupo
@@ -449,8 +470,9 @@ def dados_publicados(conn):
                     cobertura["precos"] += 1  # preço guardado neste dia nesta loja
         historico_cobertura = [{"data": dia, "produtos": len(cobertura_por_dia[dia]["produtos"]), "precos": cobertura_por_dia[dia]["precos"]} for dia in sorted(cobertura_por_dia)]  # cobertura por dia em ordem, contando tipo e marca
         cur.execute(
-            "SELECT id, nome, endereco, rede, cidade, uf, ativa FROM lojas "
-            "ORDER BY criada_em, nome")
+            "SELECT id, nome, endereco, rede, cidade, uf, ativa, regiao FROM lojas "  # lojas da comparação, sem loja de exemplo
+            "WHERE id NOT LIKE '%exemplo%' AND nome NOT ILIKE '%exemplo%' "  # loja de exemplo nunca aparece para a família
+            "ORDER BY CASE WHEN cidade ILIKE 'Taboão%' THEN 0 WHEN cidade ILIKE 'Penedo%' THEN 1 WHEN regiao ILIKE '%Jardim São Francisco%' THEN 2 WHEN cidade ILIKE 'São Paulo%' THEN 3 ELSE 4 END, nome")  # Taboão primeiro, depois Penedo e Jardim São Francisco
         lojas_db = cur.fetchall()
     produtos = {}
     for linha in linhas:
@@ -459,8 +481,8 @@ def dados_publicados(conn):
             "categoria": linha["categoria"],
             "precos": {loja["id"]: None for loja in lojas_db},
         })
-        if linha["imagem"]:
-            item["imagem"] = linha["imagem"]
+        if linha["imagem"] and linha.get("imagem_origem"):  # só foto verificada vai para a tela
+            item["imagem"] = linha["imagem"]  # foto verificada do produto
         if linha["validade_texto"]:
             item["validade"] = linha["validade_texto"]
         if linha["nota"]:
@@ -488,11 +510,19 @@ def dados_publicados(conn):
         if montado is None:  # nome atual ainda não guardado com esse nome
             grupo = grupo_do_nome(nome, grupos)  # grupo tipo e marca casado com segurança
             montado = historico_por_nome.get(grupo[0]) if grupo else None  # série do grupo casado, quando existe
-        produto, marca = identidade.separar_tipo_marca(montado["canonico"] if montado else nome)  # produto e marca separados para a tela
+        produto, marca = identidade.separar_produto_marca_limpo(montado["canonico"] if montado else nome)  # produto e marca separados para a tela
         item["produto"] = produto  # tipo do produto atual
         item["marca"] = marca  # marca do produto atual
+        item["tamanho"] = identidade.tamanho_exibicao(montado["canonico"] if montado else nome)  # tamanho, peso ou volume do produto atual
+        item["nome_bruto"] = nome  # nome como foi lido, para conferência
+        item["nome"] = identidade.nome_exibicao(montado["canonico"] if montado else nome) or nome  # nome limpo para a tela
+        item["variantes"] = sorted(montado["grupo"]) if montado else [nome]  # variantes do nome para a busca achar
+        area_certa, categoria_certa = identidade.classificar_exibicao(item["nome"], item.get("area"), item.get("categoria"))  # área e categoria certas pelo nome limpo
+        item["area"], item["categoria"] = area_certa, categoria_certa  # categoria corrigida na tela
         if montado:  # produto atual tem histórico do mesmo tipo e da mesma marca
             item["historico"] = {loja_id: [[dia, ponto[0]] for dia, ponto in sorted(por_dia.items())] for loja_id, por_dia in montado["serie"].items()}  # série por loja e dia, sem misturar marca nem loja
+            nomes_loja = {loja["id"]: loja["nome"] for loja in lojas_db}  # nome de cada loja para a tabela
+            item["tabela_historico"] = [{"produto": produto, "marca": marca, "tamanho": item["tamanho"], "loja": nomes_loja.get(loja_id, loja_id), "data": dia, "preco_app": ponto[0], "unidade": ponto[1]} for loja_id, por_dia in sorted(montado["serie"].items()) for dia, ponto in sorted(por_dia.items())]  # tabela produto, marca, tamanho, loja, data e preço no app
     # Todo produto com preço guardado de dia anterior aparece na área de
     # histórico, mesmo que só tenha um dia medido: antes só entrava quem
     # tinha 2+ dias, e os dados de ontem sumiam da tela quando a varredura
@@ -503,20 +533,54 @@ def dados_publicados(conn):
     historico_produtos = []  # um cartão por tipo e marca guardados
     for montado in historico_por_grupo:  # passa pelos grupos tipo e marca montados
         serie = montado["serie"]  # série do grupo separada por loja e dia
-        dias = sorted({dia for por_dia in serie.values() for dia in por_dia})  # dias guardados do grupo
-        if len(dias) >= 2 or dias[0] < data_atual:  # grupo com dia anterior ou com vários dias entra no histórico
-            meta = variantes[montado["canonico"]]  # área, categoria e foto do nome mais limpo
+        dias = sorted({dia for por_dia in serie.values() for dia in por_dia} | {dia for variante in montado["grupo"] for _loja, dia in variantes[variante].get("sem_preco", set())})  # dias com e sem preço guardados
+        if dias and (len(dias) >= 2 or dias[0] < data_atual):  # grupo com dia anterior ou vários dias entra, mesmo sem preço no app
+            meta = variantes[montado.get("canonico_bruto") or montado["grupo"][0]]  # área, categoria e foto da variante do grupo
             precos = {}  # último preço guardado de cada loja, com a data dele
             for loja_id, por_dia in serie.items():  # passa pelas lojas da série, sem misturar loja
                 ultimo_dia = max(por_dia)  # último dia guardado desta loja
                 precos[loja_id] = {"preco": por_dia[ultimo_dia][0], "data": ultimo_dia, "unidade": por_dia[ultimo_dia][1]}  # último preço no app desta loja com a data
-            item_hist = {"nome": montado["canonico"], "produto": montado["produto"], "marca": montado["marca"], "variantes": sorted(montado["grupo"]), "area": meta.get("area"), "categoria": meta.get("categoria"), "historico": {loja_id: [[dia, ponto[0]] for dia, ponto in sorted(por_dia.items())] for loja_id, por_dia in serie.items()}, "precos": precos, "primeiro_dia": dias[0], "ultimo_dia": dias[-1]}  # cartão do grupo tipo e marca com série por loja
-            if meta.get("imagem"):  # grupo com foto guardada
-                item_hist["imagem"] = meta["imagem"]  # guarda a foto no cartão do histórico
+            area_hist, categoria_hist = identidade.classificar_exibicao(montado["canonico"], meta.get("area"), meta.get("categoria"))  # área e categoria certas do histórico
+            item_hist = {"nome": identidade.nome_exibicao(montado["canonico"]) or montado["canonico"], "produto": montado["produto"], "marca": montado["marca"], "tamanho": identidade.tamanho_exibicao(montado["canonico"]), "variantes": sorted(montado["grupo"]), "area": area_hist, "categoria": categoria_hist, "historico": {loja_id: [[dia, ponto[0]] for dia, ponto in sorted(por_dia.items())] for loja_id, por_dia in serie.items()}, "precos": precos, "primeiro_dia": dias[0], "ultimo_dia": dias[-1]}  # cartão do grupo tipo e marca com série por loja
+            nomes_loja = {loja["id"]: loja["nome"] for loja in lojas_db}  # nome de cada loja para a tabela do histórico
+            item_hist["tabela_historico"] = [{"produto": montado["produto"], "marca": montado["marca"], "tamanho": item_hist["tamanho"], "loja": nomes_loja.get(loja_id, loja_id), "data": dia, "preco_app": ponto[0], "unidade": ponto[1]} for loja_id, por_dia in sorted(serie.items()) for dia, ponto in sorted(por_dia.items())]  # tabela produto, marca, tamanho, loja, data e preço no app
+            dias_com_preco = {(linha["loja"], linha["data"]) for linha in item_hist["tabela_historico"]}  # dias que já têm preço
+            for variante in montado["grupo"]:  # variantes do grupo
+                for loja_id, dia in variantes[variante].get("sem_preco", set()):  # dias sem preço no app
+                    if (nomes_loja.get(loja_id, loja_id), dia) not in dias_com_preco:  # não duplica dia com preço
+                        item_hist["tabela_historico"].append({"produto": montado["produto"], "marca": montado["marca"], "tamanho": item_hist["tamanho"], "loja": nomes_loja.get(loja_id, loja_id), "data": dia, "preco_app": None, "unidade": None})  # linha honesta sem preço no app
+            item_hist["tabela_historico"].sort(key=lambda linha: (linha["data"], linha["loja"]))  # tabela em ordem de data e loja
+            foto_grupo = next((variantes[nome].get("imagem") for nome in montado["grupo"] if variantes[nome].get("imagem")), None)  # foto verificada de alguma variante
+            if foto_grupo:  # grupo com foto verificada
+                item_hist["imagem"] = foto_grupo  # guarda a foto verificada no histórico
             historico_produtos.append(item_hist)  # cartão entra na área de histórico
     historico_produtos.sort(key=lambda i: i["nome"])  # histórico em ordem de nome dentro do mesmo dia
     historico_produtos.sort(key=lambda i: i["ultimo_dia"], reverse=True)  # dia mais recente primeiro no histórico
-    lista = list(produtos.values())
+    produtos = {nome: item for nome, item in produtos.items() if identidade.nome_valido(nome) and item.get("area")}  # fragmento e linguiça de outra marca fora da tela
+    lista_bruta = list(produtos.values())  # produtos atuais antes de juntar duplicados
+    grupos_atuais = agrupar_variantes([item["nome_bruto"] for item in lista_bruta])  # duplicados do mesmo tipo e da mesma marca
+    por_bruto = {item["nome_bruto"]: item for item in lista_bruta}  # produto atual pelo nome lido
+    lista = []  # produtos atuais sem duplicado na tela
+    for grupo in grupos_atuais:  # passa pelos grupos de duplicados atuais
+        itens_grupo = [por_bruto[nome] for nome in grupo if nome in por_bruto]  # itens deste grupo
+        if not itens_grupo:  # grupo vazio não entra
+            continue  # pula grupo vazio
+        itens_grupo.sort(key=lambda item: (0 if item.get("imagem") else 1, -sum(1 for preco in item.get("precos", {}).values() if preco and preco.get("preco") is not None), len(item["nome"])))  # melhor item do grupo primeiro
+        principal = dict(itens_grupo[0])  # item principal do grupo duplicado
+        principal["precos"] = dict(principal.get("precos") or {})  # preços do item principal
+        for outro in itens_grupo[1:]:  # passa pelos duplicados do grupo
+            for loja_id, preco in (outro.get("precos") or {}).items():  # passa pelos preços do duplicado
+                atual = principal["precos"].get(loja_id)  # preço já guardado desta loja
+                if preco and preco.get("preco") is not None and (not atual or atual.get("preco") is None or preco["preco"] < atual["preco"]):  # preço no app menor vence
+                    principal["precos"][loja_id] = preco  # guarda o menor preço no app da loja
+                elif preco and not atual:  # loja só tinha sem preço no app no duplicado
+                    principal["precos"][loja_id] = preco  # guarda o sem preço no app da loja
+            principal["variantes"] = sorted(set(principal.get("variantes", [])) | set(outro.get("variantes", [])))  # variantes de todos os duplicados para a busca
+            if not principal.get("imagem") and outro.get("imagem"):  # principal sem foto verificada
+                principal["imagem"] = outro["imagem"]  # foto verificada do duplicado
+            if not principal.get("historico") and outro.get("historico"):  # principal sem histórico
+                principal["historico"] = outro["historico"]  # histórico do duplicado
+        lista.append(principal)  # grupo entra uma vez só na tela
     limpeza = [p for p in lista if p.get("area") == "limpeza"]
     demais = [p for p in lista if p.get("area") != "limpeza"]
     for item in limpeza:
@@ -534,11 +598,12 @@ def dados_publicados(conn):
                    ", ".join(x for x in [l["cidade"], l["uf"]] if x),
                    "rede": l["rede"], "cidade": l["cidade"], "uf": l["uf"],
                    "ativa": l["ativa"]} for l in lojas_db],
-        "nota": detalhes.get("nota", ""),
+        "nota": (detalhes.get("nota", "").replace("extraídos automaticamente por OCR das páginas dos folhetos", "lidos automaticamente das páginas dos folhetos")),  # nota em linguagem simples, sem termo técnico
         "limpeza_referencias": limpeza,
         "produtos": demais,
         "historico_produtos": historico_produtos,
-        "historico_cobertura": historico_cobertura,
+        "historico_cobertura": historico_cobertura,  # dias guardados com produtos e preços
+        "historico_cobertura_lojas": [{"data": dia, "loja": loja_id, "precos": len(por_dia)} for montado in historico_por_grupo for loja_id, por_dia in montado["serie"].items() for dia in [max(por_dia)]],  # cobertura resumida por loja
     }
 
 

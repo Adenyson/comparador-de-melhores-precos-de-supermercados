@@ -9,6 +9,7 @@ Power BI conectar via túnel SSH pelo Tailscale — nunca pelo Funnel).
 """
 # Papel no programa: atender a página e os pedidos dela (contas, lojas, comparação, busca e atualização).
 # Comentários em português para estudo: explicam o que cada parte faz e por quê.
+import copy  # cópia dos dados antes de filtrar por usuário
 import csv
 import hashlib
 import hmac
@@ -37,6 +38,8 @@ INTERVALO_MINIMO = 600  # segundos entre varreduras pelo botão
 _estado = {"rodando": False, "ultima": 0, "resultado": None, "erro": None}
 TOKEN_ADMIN_PATH = os.path.join(BASE, "admin-token.txt")
 _versao_cache = {"quando": 0, "dados": None}
+_dados_cache = {"quando": 0, "dados": None}  # dados publicados guardados por pouco tempo
+_dados_trava = threading.Lock()  # uma montagem dos dados por vez
 
 
 def versao_atual():
@@ -392,9 +395,8 @@ class Handler(SimpleHTTPRequestHandler):
         if rota == "/esqueci-senha":
             email = str(corpo.get("email") or "").strip().lower()[:160]
             # Resposta sempre genérica: não revela se a conta existe.
-            resposta = {"status": "ok", "mensagem":
-                        "Se o e-mail estiver cadastrado, enviamos o link "
-                        "de redefinição para ele."}
+            smtp_configurado = os.path.exists(os.path.join(BASE, "smtp.json"))  # envio automático só com SMTP configurado
+            resposta = {"status": "ok", "mensagem": ("Se o e-mail estiver cadastrado, enviamos o link de redefinição para ele." if smtp_configurado else "Se o e-mail estiver cadastrado, o pedido foi registrado. O envio automático ainda não está configurado neste servidor; peça o link ao Adenyson.")}  # resposta honesta sem prometer e-mail que não sai
             conn = banco.conectar()
             try:
                 banco.garantir_schema(conn)
@@ -403,6 +405,7 @@ class Handler(SimpleHTTPRequestHandler):
                                 (email,))
                     linha = cur.fetchone()
                     if linha:
+                        cur.execute("UPDATE redefinicoes_senha SET usada_em=now() WHERE usuario_id=%s AND usada_em IS NULL", (linha[0],))  # link antigo deixa de valer
                         token = secrets.token_urlsafe(32)
                         cur.execute(
                             "INSERT INTO redefinicoes_senha (token_hash, "
@@ -415,8 +418,10 @@ class Handler(SimpleHTTPRequestHandler):
                                 if self.headers.get("X-Forwarded-Proto")
                                 == "https" else
                                 f"http://{self.headers.get('Host', '')}")
-                        enviar_email_redefinicao(
-                            email, f"{base}/?redefinir={token}")
+                        try:  # envio pode falhar sem derrubar a resposta
+                            enviar_email_redefinicao(email, f"{base}/?redefinir={token}")  # envia ou registra o link
+                        except Exception:  # SMTP falhou nesta tentativa
+                            pass  # resposta genérica continua, sem revelar conta
             finally:
                 conn.close()
             self._json(resposta)
@@ -489,9 +494,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "INSERT INTO usuario_lojas (usuario_id, loja_id) "
                             "VALUES (%s,%s) ON CONFLICT DO NOTHING",
                             (usuario["id"], m.group(1)))
-                        # Loja escolhida por alguém entra na varredura.
-                        cur.execute("UPDATE lojas SET ativa=TRUE WHERE id=%s",
-                                    (m.group(1),))
+                        cur.execute("UPDATE lojas SET ativa=TRUE WHERE id=%s AND id NOT LIKE '%%exemplo%%' AND (url_folhetos IS NOT NULL OR fonte_url IS NOT NULL OR slug IS NOT NULL)", (m.group(1),))  # só loja com fonte entra na varredura, exemplo nunca
                     # Fonte dinâmica: descobre e salva página/identificador
                     # da loja a partir do cadastro, para ela já varrer sem
                     # editar código. Falha aqui não bloqueia adicionar.
@@ -524,7 +527,7 @@ class Handler(SimpleHTTPRequestHandler):
         email = str(corpo.get("email") or "").strip().lower()[:160]
         senha = str(corpo.get("senha") or "")
         if rota == "/cadastro":
-            if not nome or "@" not in email or len(senha) < 8:
+            if not nome or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(senha) < 8:  # e-mail precisa ter domínio válido
                 self._json({"erro": "Preencha nome, um e-mail válido e uma "
                                     "senha com pelo menos 8 letras ou números."}, 400)
                 return
@@ -640,8 +643,19 @@ class Handler(SimpleHTTPRequestHandler):
             conn.close()
 
     # Entrega a página e as consultas: dados publicados, lojas, quem sou eu, histórico do produto, CSV, catálogo online e busca online.
-    def do_GET(self):
-        rota = urlparse(self.path)
+    def do_GET(self):  # entrega página e consultas, sem expor arquivo de backup
+        rota = urlparse(self.path)  # endereço pedido pela página
+        if rota.path in ("/favicon.ico", "/favicon.svg"):  # ícone da aba do navegador
+            icone = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#087f3f"/><text x="32" y="43" font-size="34" text-anchor="middle" fill="white" font-family="Arial" font-weight="bold">R$</text></svg>'  # ícone simples do comparador
+            self.send_response(200)  # ícone achado
+            self.send_header("Content-Type", "image/svg+xml")  # tipo do ícone
+            self.send_header("Content-Length", str(len(icone)))  # tamanho do ícone
+            self.end_headers()  # termina os cabeçalhos do ícone
+            self.wfile.write(icone)  # entrega o ícone
+            return  # encerra o pedido do ícone
+        if rota.path.endswith((".bak", ".bak-foto-lista")) or "/backup" in rota.path:  # arquivo de backup nunca é público
+            self._json({"erro": "arquivo não encontrado"}, 404)  # backup fora do site público
+            return  # encerra o pedido de backup
         if rota.path == "/versao.json":
             self._json(versao_atual())
         elif rota.path == "/eu":
@@ -668,8 +682,9 @@ class Handler(SimpleHTTPRequestHandler):
                     with conn.cursor() as cur:
                         cur.execute(
                             "SELECT id, nome, rede, cidade, uf, bairro, regiao, "
-                            "url_folhetos, slug, ativa, endereco FROM lojas "
-                            "ORDER BY regiao NULLS FIRST, cidade, nome")
+                            "url_folhetos, slug, ativa, endereco FROM lojas "  # catálogo sem loja de exemplo
+                            "WHERE id NOT LIKE '%%exemplo%%' AND nome NOT ILIKE '%%exemplo%%' "  # exemplo fora da lista da família
+                            "ORDER BY CASE WHEN cidade ILIKE 'Taboão%%' THEN 0 WHEN cidade ILIKE 'Penedo%%' THEN 1 WHEN regiao ILIKE '%%Jardim São Francisco%%' THEN 2 WHEN cidade ILIKE 'São Paulo%%' THEN 3 ELSE 4 END, regiao, cidade, nome")  # Taboão, Penedo, Jardim São Francisco, depois o resto
                         colunas = [d[0] for d in cur.description]
                         lojas = [dict(zip(colunas, l)) for l in cur.fetchall()]
                 finally:
@@ -756,11 +771,15 @@ class Handler(SimpleHTTPRequestHandler):
                         "erro": _estado["erro"]})
         elif rota.path == "/dados.json":
             try:
-                conn = banco.conectar()
-                try:
-                    dados = banco.dados_publicados(conn)
-                finally:
-                    conn.close()
+                with _dados_trava:  # monta uma vez e reaproveita por dois minutos
+                    if not _dados_cache["dados"] or time.time() - _dados_cache["quando"] > 120:  # cache vencido monta de novo
+                        conn = banco.conectar()  # abre banco para montar dados
+                        try:  # garante fechar banco
+                            _dados_cache["dados"] = banco.dados_publicados(conn)  # dados publicados montados do banco
+                            _dados_cache["quando"] = time.time()  # hora desta montagem
+                        finally:  # fecha banco aconteça o que acontecer
+                            conn.close()  # fecha conexão dos dados
+                    dados = copy.deepcopy(_dados_cache["dados"])  # cópia para filtro do usuário não vazar
                 if dados:
                     usuario = usuario_da_sessao(self)
                     if usuario:
@@ -782,7 +801,9 @@ class Handler(SimpleHTTPRequestHandler):
                         for item in dados.get("historico_produtos", []):  # passa por cada produto guardado no histórico
                             item["precos"] = {k: v for k, v in item.get("precos", {}).items() if k in minhas}  # último preço guardado só das lojas selecionadas
                             item["historico"] = {k: v for k, v in item.get("historico", {}).items() if k in minhas}  # série do gráfico só das lojas selecionadas
-                            if item["historico"]:  # produto tem histórico em alguma loja selecionada
+                            nomes_minhas = {loja["nome"] for loja in dados["lojas"]}  # nomes das lojas selecionadas
+                            item["tabela_historico"] = [linha for linha in item.get("tabela_historico", []) if linha["loja"] in nomes_minhas]  # tabela só das lojas selecionadas
+                            if item["historico"] or item["tabela_historico"]:  # histórico com preço ou dia sem preço nas lojas dele
                                 historico_filtrado.append(item)  # produto entra no histórico visível deste usuário
                         dados["historico_produtos"] = historico_filtrado  # histórico da tela sem vazar loja não selecionada
                     self._json(dados)
@@ -807,16 +828,15 @@ class Handler(SimpleHTTPRequestHandler):
                 return  # encerra o pedido com o aviso
             self._json(resultado)  # devolve a tabela separada por produto, marca, loja e dia
         elif rota.path == "/historico.csv":
-            try:
-                conn = banco.conectar()
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            "SELECT data, produto, area, categoria, loja, "
-                            "preco_app, sem_preco_app, unidade, "
-                            "validade_inicio, validade_fim "
-                            "FROM vw_historico_precos "
-                            "ORDER BY data, produto, loja")
+            try:  # CSV respeita as lojas do usuário logado
+                usuario_csv = usuario_da_sessao(self)  # quem pediu o CSV
+                conn = banco.conectar()  # abre o banco do CSV
+                try:  # garante fechar o banco do CSV
+                    with conn.cursor() as cur:  # cursor do CSV
+                        if usuario_csv:  # logado baixa só as lojas dele
+                            cur.execute("SELECT h.data, h.produto, h.area, h.categoria, h.loja, h.preco_app, h.sem_preco_app, h.unidade, h.validade_inicio, h.validade_fim FROM vw_historico_precos h JOIN lojas l ON l.nome=h.loja JOIN usuario_lojas ul ON ul.loja_id=l.id AND ul.usuario_id=%s ORDER BY h.data, h.produto, h.loja", (usuario_csv["id"],))  # histórico só das lojas selecionadas
+                        else:  # visitante baixa o histórico público
+                            cur.execute("SELECT data, produto, area, categoria, loja, preco_app, sem_preco_app, unidade, validade_inicio, validade_fim FROM vw_historico_precos ORDER BY data, produto, loja")  # histórico público completo
                         linhas = cur.fetchall()
                 finally:
                     conn.close()

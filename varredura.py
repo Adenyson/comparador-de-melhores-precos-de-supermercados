@@ -65,7 +65,8 @@ REFERENCIAS_LIMPEZA = [
 _CACHE_OCR = {}
 
 sys.path.insert(0, BASE)
-import banco  # noqa: E402
+import banco
+import identidade_produto as identidade  # nome limpo, categoria e casamento tipo e marca  # noqa: E402
 import fontes_lojas  # noqa: E402
 
 
@@ -311,20 +312,8 @@ LIXO_NOME = (
 
 # Limpa o nome lido: tira palavras de instrução e códigos estranhos
 # que a leitura mistura no nome, sem inventar nada.
-def limpar_nome(nome):
-    palavras = []
-    for palavra in nome.split():
-        n = normalizar(palavra)
-        if re.fullmatch(r"apar\w*|aprtirde", n):
-            continue
-        if n in ("caixeta", "unidade", "quilo", "cada", "oferta",
-                 "desconto", "fardo"):
-            continue
-        if re.fullmatch(r"\d+[a-z]{3,}", n) and not re.fullmatch(
-                r"\d+(g|kg|ml|l|un)", n):
-            continue  # código estranho tipo "2caers"
-        palavras.append(palavra)
-    return re.sub(r"\s+", " ", " ".join(palavras)).strip(" -|")
+def limpar_nome(nome):  # limpa instrução e palavra grudada do nome lido
+    return identidade.nome_exibicao(nome) or nome  # nome limpo para a tela
 
 
 
@@ -500,7 +489,7 @@ def extrair_itens_pagina(imagem_path):
         perto = [normalizar(p["texto"]) for p in palavras
                  if abs(p["cx"] - preco["cx"]) <= faixa_x * 1.6
                  and abs(p["cy"] - preco["cy"]) <= 90]
-        unidade = "kg" if any("quilo" in t or t == "kg" for t in perto) \
+        unidade = "kg" if any("quilo" in t or t in ("kg", "pc/kg", "pc") for t in perto) or "pc/kg" in normalizar(nome) \
             else "un"
         itens.append({
             "nome_bruto": nome, "valor": preco["valor"], "eh_app": eh_app,
@@ -531,47 +520,13 @@ FRANGO = ("frango", "coxa", "sobrecoxa", "sassami", "peito de frango",
 
 
 # Decide a área e a categoria do produto: Misturas/Carnes, Limpeza ou Mercado.
-def classificar(nome):
-    n = normalizar(nome)
-    if "linguica" in n:
-        return ("misturas", "Linguiça Aurora") if "aurora" in n else (None, None)
-    if any(t in n for t in BOI):
-        return "misturas", "Boi"
-    if any(t in n for t in FRANGO):
-        return "misturas", "Frango"
-    categorias = [
-        ("Bebidas", ("cerveja", "vinho", "espumante", "sidra", "refrigerante",
-                     "suco", "energetico", "whisky", "vodka", "cachaca", "agua mineral")),
-        ("Higiene", ("shampoo", "sabonete", "creme dental", "desodorante",
-                     "papel higienico", "fralda", "absorvente", "condicionador")),
-        ("Limpeza", ("detergente", "sabao", "amaciante", "desinfetante",
-                     "agua sanitaria", "lava roupas", "multiuso", "esponja")),
-        ("Hortifruti", ("banana", "maca", "laranja", "tomate", "cebola",
-                        "batata", "cenoura", "alface", "uva", "cereja", "melao")),
-        ("Frios", ("queijo", "presunto", "mussarela", "requeijao", "manteiga",
-                   "margarina", "iogurte", "leite fermentado")),
-        ("Congelados", ("congelado", "congelada", "sorvete", "pizza", "lasanha",
-                        "nuggets", "batata frita")),
-        ("Bazar", ("panela", "pneu", "copo", "prato", "toalha", "lencol",
-                   "ventilador", "liquidificador")),
-    ]
-    for categoria, termos in categorias:
-        if any(t in n for t in termos):
-            return "mercado", categoria
-    return "mercado", "Mercearia"
+def classificar(nome):  # decide área e categoria pelo nome limpo
+    return identidade.classificar_exibicao(nome)  # boi, frango, suíno e linguiça Aurora separados
 
 
 # Limpa o nome bruto lido do folheto e deixa um título legível para a tela.
-def titulo(nome_bruto):
-    palavras = []
-    for palavra in nome_bruto.split():
-        if re.fullmatch(r"\d+(g|kg|ml|l|un)", palavra.lower()):
-            palavras.append(palavra.lower())
-        elif len(palavra) <= 2:
-            palavras.append(palavra.lower())
-        else:
-            palavras.append(palavra.capitalize())
-    return " ".join(palavras)
+def titulo(nome_bruto):  # título limpo do produto para a tela
+    return identidade.nome_exibicao(nome_bruto) or nome_bruto  # nome com acento e marca separada
 
 
 # --------------------------------------------------------------- imagens
@@ -605,18 +560,22 @@ def imagem_catalogo_atacadao(nome):
         resultados = json.loads(baixar(url, timeout=30))
     except Exception:  # noqa: BLE001
         return None
-    tokens_nome = set(normalizar(nome).split())
-    tamanhos = {t for t in tokens_nome if re.fullmatch(r"\d+(g|kg|ml|l)", t)}
+    tokens_nome, medidas_nome = identidade.identidade(nome)  # tipo, marca e medida do nome procurado
+    tamanhos = medidas_nome  # medida padronizada do nome procurado
     melhor, melhor_pontos = None, 0
-    for produto in resultados:
-        tokens_prod = set(normalizar(produto.get("productName", "")).split())
-        if tamanhos and not tamanhos & tokens_prod:
-            continue
-        pontos = len(tokens_nome & tokens_prod) / max(1, len(tokens_nome))
-        if pontos > melhor_pontos:
-            melhor, melhor_pontos = produto, pontos
-    if not melhor or melhor_pontos < 0.6:
-        return None
+    for produto in resultados:  # passa pelos produtos do catálogo oficial
+        nome_catalogo = produto.get("productName", "")  # nome oficial do produto no catálogo
+        tokens_prod, medidas_prod = identidade.identidade(nome_catalogo)  # tipo, marca e medida do catálogo
+        if tamanhos and medidas_prod and tamanhos != medidas_prod:  # medida diferente é outro produto
+            continue  # pula produto de outro tamanho
+        casa, nota = identidade.pode_casar(nome, nome_catalogo)  # mesmo tipo e mesma marca?
+        if not casa:  # parecido não basta para foto
+            continue  # pula produto que não é o mesmo
+        pontos = len(tokens_nome & tokens_prod) / max(1, len(tokens_nome))  # quanto do nome está no catálogo
+        if pontos > melhor_pontos:  # casamento mais forte até aqui
+            melhor, melhor_pontos = produto, pontos  # guarda o melhor casamento estrito
+    if not melhor or melhor_pontos < 0.75:  # foto só com casamento forte
+        return None  # sem foto verificada, placeholder limpo
     if "linguica" in normalizar(nome) and "aurora" not in normalizar(
             melhor.get("productName", "")):
         return None
@@ -624,25 +583,11 @@ def imagem_catalogo_atacadao(nome):
         for imagem in item.get("images", []):
             if imagem.get("imageUrl"):
                 try:
-                    return salvar_imagem(baixar(imagem["imageUrl"], timeout=30), nome)
+                    arquivo = salvar_imagem(baixar(imagem["imageUrl"], timeout=30), nome)  # baixa e salva a foto oficial
+                    return (arquivo, imagem["imageUrl"]) if arquivo else None  # foto com procedência do catálogo oficial
                 except Exception:  # noqa: BLE001
                     return None
     return None
-
-
-# Recorta a foto do item da própria página do folheto quando não há foto oficial.
-def recorte_folheto(pagina_path, caixa, nome):
-    from PIL import Image
-
-    imagem = Image.open(pagina_path).convert("RGB")
-    recorte = imagem.crop(caixa)
-    if recorte.width < 120 or recorte.height < 120:
-        return None
-    recorte.thumbnail((800, 800), Image.LANCZOS)
-    os.makedirs(os.path.join(IMG_DIR, "produtos"), exist_ok=True)
-    arquivo = f"img/produtos/{slug(nome)}.jpg"
-    recorte.save(os.path.join(SITE, arquivo), "JPEG", quality=88)
-    return arquivo
 
 
 # -------------------------------------------------------------- varredura
@@ -1092,34 +1037,29 @@ def varredura(origem="manual"):  # varredura comum do dia, só folhetos válidos
         conn_fotos = banco.conectar()  # abre uma conexão só para buscar as fotos guardadas
         try:  # garante fechar a conexão no fim, mesmo com erro
             with conn_fotos.cursor() as cur:  # abre o cursor da busca de fotos
-                cur.execute("SELECT nome_norm, imagem FROM produtos WHERE imagem IS NOT NULL")  # busca a foto guardada de cada produto conhecido
-                fotos_guardadas = dict(cur.fetchall())  # fotos guardadas, pelo nome padronizado
+                cur.execute("SELECT nome_norm, imagem, imagem_origem, imagem_url FROM produtos WHERE imagem IS NOT NULL AND imagem_origem IS NOT NULL")  # busca só foto verificada guardada
+                fotos_guardadas = {nome_norm: {"imagem": imagem, "imagem_origem": origem, "imagem_url": url} for nome_norm, imagem, origem, url in cur.fetchall()}  # fotos verificadas pelo nome padronizado
         finally:  # fecha a conexão aconteça o que acontecer
             conn_fotos.close()  # fecha a conexão única das fotos
     except Exception as exc:  # banco indisponível não derruba a etapa de fotos
         log(f"Fotos guardadas indisponíveis ({exc}); buscando só pelo arquivo")  # registra o motivo de seguir sem o banco
-    def foto_do_item(item):  # resolve a foto de um produto só, para rodar em paralelo
-        guardada = fotos_guardadas.get(normalizar(item["nome"]))  # foto que este produto já tem guardada
-        if guardada:  # produto já tem foto, não busca de novo
-            return guardada  # reaproveita a foto guardada do produto
-        arquivo = f"img/produtos/{slug(item['nome'])}.jpg"  # arquivo de foto deste produto no site
-        if os.path.exists(os.path.join(SITE, arquivo)):  # foto deste produto já existe no site
-            return arquivo  # reaproveita o arquivo de foto que já existe
-        imagem = imagem_catalogo_atacadao(item["nome"])  # procura a foto oficial só de quem não tem foto
-        if not imagem and item.get("_pagina"):  # sem foto oficial, tenta recortar do próprio folheto
-            try:  # recorte pode falhar se a caixa vier estranha
-                imagem = recorte_folheto(item["_pagina"], item["_caixa"], item["nome"])  # recorta a foto do item da página do folheto
-            except Exception:  # recorte falhou, produto fica sem foto por hoje
-                imagem = None  # sem foto, sem inventar imagem de outro produto
-        return imagem  # devolve a foto achada, ou nada quando não achou
-    sem_foto = [item for item in produtos if not fotos_guardadas.get(normalizar(item["nome"])) and not os.path.exists(os.path.join(SITE, f"img/produtos/{slug(item['nome'])}.jpg"))]  # só quem não tem foto entra na busca
+    def foto_do_item(item):  # resolve foto verificada de um produto só, nunca recorte de folheto
+        guardada = fotos_guardadas.get(normalizar(item["nome"]))  # foto verificada que este produto já tem
+        if guardada:  # produto já tem foto verificada guardada
+            return guardada  # reaproveita só foto com procedência
+        achada = imagem_catalogo_atacadao(item["nome"])  # procura foto oficial estrita no catálogo
+        if achada:  # catálogo oficial casou tipo, marca e medida
+            arquivo, url_origem = achada  # arquivo salvo e origem da foto
+            return {"imagem": arquivo, "imagem_origem": "catalogo-oficial", "imagem_url": url_origem}  # foto com procedência
+        return None  # sem foto verificada fica placeholder limpo, nunca recorte com preço
+    sem_foto = [item for item in produtos if not fotos_guardadas.get(normalizar(item["nome"]))]  # arquivo sem procedência não conta como foto
     log(f"Fotos: {len(produtos) - len(sem_foto)} reaproveitadas, {len(sem_foto)} para buscar")  # registra quantas fotos foram reaproveitadas
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:  # busca no máximo quatro fotos ao mesmo tempo
         fotos = list(executor.map(foto_do_item, produtos))  # resolve a foto de todos os produtos em paralelo
     com_imagem = 0  # contador de produtos que ficaram com foto
     for item, imagem in zip(produtos, fotos):  # passa por cada produto com a foto resolvida dele
-        if imagem:  # produto ficou com foto
-            item["imagem"] = imagem  # guarda a foto no produto
+        if imagem:  # produto ficou com foto verificada
+            item.update(imagem)  # guarda foto e procedência no produto
             com_imagem += 1  # conta mais um produto com foto
         item.pop("_pagina", None)  # tira a página interna, que não vai para o banco
         item.pop("_caixa", None)  # tira a caixa interna, que não vai para o banco
@@ -1134,7 +1074,7 @@ def varredura(origem="manual"):  # varredura comum do dia, só folhetos válidos
     detalhes["sem_oferta"] = sem_oferta
     detalhes["nota"] = (
         f"Preços só no app, dos folhetos válidos em {hoje:%d/%m/%Y}, "
-        "extraídos automaticamente por OCR das páginas dos folhetos. "
+        "lidos automaticamente das páginas dos folhetos. "
         "Folhetos estaduais/regionais de SP que valem para estas lojas fora "
         "das exceções do rodapé. Item com oferta no folheto mas sem preço "
         "no app aparece como \"sem preço no app\". Linguiça: somente "
@@ -1226,11 +1166,11 @@ def completar_imagens():
         log(f"{len(faltando)} produtos sem imagem")
         achadas = 0
         for produto_id, nome in faltando:
-            imagem = imagem_catalogo_atacadao(nome)
-            if imagem:
+            achada = imagem_catalogo_atacadao(nome)  # foto oficial estrita com origem
+            if achada:  # achou foto verificada
+                imagem, url_origem = achada  # arquivo e origem da foto
                 with conn.cursor() as cur:
-                    cur.execute("UPDATE produtos SET imagem=%s WHERE id=%s",
-                                (imagem, produto_id))
+                    cur.execute("UPDATE produtos SET imagem=%s, imagem_origem=%s, imagem_url=%s WHERE id=%s", (imagem, "catalogo-oficial", url_origem, produto_id))  # grava foto com procedência
                 achadas += 1
         conn.commit()
         regenerar_dados_json(conn)
