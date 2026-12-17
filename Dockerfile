@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Pasta de trabalho dentro do container.
 WORKDIR /app
 # Arquivos do programa, incluindo a carga histórica única e o conferidor de comentários.
-COPY banco.py fontes_lojas.py varredura.py servidor.py criar_admin.py aplicar_imagens.py online.py versao.py versao-fase.txt instagram_ofertas.py carga_historica.py conferir_comentarios.py catalogo_lojas.json /app/
+COPY banco.py identidade_produto.py fontes_lojas.py varredura.py servidor.py criar_admin.py aplicar_imagens.py online.py versao.py versao-fase.txt instagram_ofertas.py carga_historica.py conferir_comentarios.py catalogo_lojas.json /app/
 
 # Fuso de São Paulo e registro sem atraso, para o log sair na hora.
 ENV TZ=America/Sao_Paulo PYTHONUNBUFFERED=1

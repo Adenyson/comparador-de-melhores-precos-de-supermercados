@@ -790,31 +790,22 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 sys.stderr.write(f"dados do banco falhou: {exc}\n")
             super().do_GET()  # arquivo gerado na última varredura
-        elif rota.path == "/historico":
-            produto = (parse_qs(rota.query).get("produto") or [""])[0][:120]
-            if not produto:
-                self._json({"erro": "informe ?produto="}, 400)
-                return
-            try:  # busca o histórico do produto respeitando as lojas do usuário logado
+        elif rota.path == "/historico":  # tabela do histórico de um produto e de uma marca
+            produto = (parse_qs(rota.query).get("produto") or [""])[0][:120]  # nome do produto pedido na tabela
+            if not produto:  # pedido sem nome de produto
+                self._json({"erro": "informe ?produto="}, 400)  # avisa que falta o nome do produto
+                return  # encerra o pedido sem produto
+            try:  # busca a tabela respeitando as lojas do usuário logado
                 usuario = usuario_da_sessao(self)  # quem está logado, quando existe sessão
                 conn = banco.conectar()  # abre a conexão com o banco do histórico
                 try:  # garante fechar a conexão no fim, mesmo com erro
-                    with conn.cursor() as cur:  # abre o cursor da busca do histórico
-                        if usuario:  # logado só vê histórico das lojas que selecionou
-                            cur.execute("SELECT o.data, l.nome, o.preco_app, o.sem_preco_app, o.unidade FROM ofertas o JOIN produtos p ON p.id=o.produto_id JOIN lojas l ON l.id=o.loja_id JOIN usuario_lojas ul ON ul.loja_id=o.loja_id AND ul.usuario_id=%s WHERE p.nome=%s AND o.varredura_id IN (SELECT id FROM varreduras WHERE publicada AND origem LIKE 'historico%%' UNION SELECT MAX(id) FROM varreduras WHERE publicada AND origem NOT LIKE 'historico%%' GROUP BY iniciada_em::date) ORDER BY o.data, l.nome", (usuario["id"], produto))  # histórico do produto só das lojas selecionadas, sem duplicar o dia
-                        else:  # visitante sem login vê o histórico público completo
-                            cur.execute("SELECT data, loja, preco_app, sem_preco_app, unidade FROM vw_historico_precos WHERE produto = %s ORDER BY data, loja", (produto,))  # histórico público do produto, sem duplicar o dia
-                        linhas = cur.fetchall()  # linhas do histórico encontradas
+                    resultado = banco.historico_do_produto(conn, produto, usuario["id"] if usuario else None)  # tabela produto, marca, loja, data e preço no app
                 finally:  # fecha a conexão aconteça o que acontecer
                     conn.close()  # fecha a conexão do histórico
-            except Exception as exc:  # noqa: BLE001
-                self._json({"erro": f"banco indisponível: {exc}"}, 503)
-                return
-            self._json({"produto": produto, "historico": [
-                {"data": str(d), "loja": loja,
-                 "preco_app": float(p) if p is not None else None,
-                 "sem_preco_app": sem, "unidade": unidade}
-                for d, loja, p, sem, unidade in linhas]})
+            except Exception as exc:  # noqa: BLE001  # banco fora do ar vira aviso honesto na tela
+                self._json({"erro": f"banco indisponível: {exc}"}, 503)  # avisa que o banco está indisponível
+                return  # encerra o pedido com o aviso
+            self._json(resultado)  # devolve a tabela separada por produto, marca, loja e dia
         elif rota.path == "/historico.csv":
             try:
                 conn = banco.conectar()

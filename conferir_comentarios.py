@@ -11,7 +11,7 @@ import re  # padrões para reconhecer linha de código da tela
 import subprocess  # roda o Git para ver as linhas acrescentadas
 import sys  # encerra com erro quando falta comentário
 BASE = pathlib.Path(__file__).resolve().parent  # pasta onde este programa fica
-ARQUIVOS_NOVOS = ["carga_historica.py", "conferir_comentarios.py"]  # arquivos novos conferidos por inteiro, linha a linha
+ARQUIVOS_NOVOS = ["carga_historica.py", "conferir_comentarios.py", "identidade_produto.py"]  # arquivos novos conferidos por inteiro, linha a linha
 def linha_python_sem_comentario(linha):  # diz se a linha de Python é código sem comentário
     texto = linha.strip()  # linha sem espaços das pontas
     return bool(texto) and "#" not in linha and " -- " not in linha  # código precisa de comentário na linha, em Python ou no banco
