@@ -285,7 +285,8 @@ def gravar_varredura(conn, produtos, origem, detalhes, publicar, data=None):  # 
             anterior = cur.fetchone()  # guarda o resultado da procura
             if anterior:  # folheto antigo já estava no banco
                 return anterior[0]  # devolve a varredura existente sem duplicar nada
-        cur.execute("INSERT INTO varreduras (origem, status, publicada, total_produtos, detalhes, iniciada_em, terminada_em) VALUES (%s,%s,%s,%s,%s,%s,now()) RETURNING id", (origem, "concluida", publicar, len(produtos), psycopg2.extras.Json(detalhes or {}), dia))  # cria o registro da varredura já com o dia dos preços
+        iniciada = dia if origem.startswith("historico") else datetime.datetime.now()  # folheto antigo guarda a data dele, varredura do dia guarda a hora de agora
+        cur.execute("INSERT INTO varreduras (origem, status, publicada, total_produtos, detalhes, iniciada_em, terminada_em) VALUES (%s,%s,%s,%s,%s,%s,now()) RETURNING id", (origem, "concluida", publicar, len(produtos), psycopg2.extras.Json(detalhes or {}), iniciada))  # cria o registro da varredura com data e hora certas
         varredura_id = cur.fetchone()[0]  # guarda o identificador da varredura criada
         if publicar and not origem.startswith("historico"):  # varredura comum nova do dia substitui a anterior do mesmo dia
             cur.execute("UPDATE varreduras SET publicada=FALSE WHERE publicada AND id<>%s AND origem NOT LIKE 'historico%%' AND iniciada_em::date=%s", (varredura_id, dia))  # despublica a varredura comum anterior do mesmo dia, sem apagar o registro dela
@@ -418,8 +419,8 @@ def dados_publicados(conn):
             if meta.get("imagem"):
                 item_hist["imagem"] = meta["imagem"]
             historico_produtos.append(item_hist)
-    historico_produtos.sort(
-        key=lambda i: (i["ultimo_dia"], i["nome"]), reverse=True)
+    historico_produtos.sort(key=lambda i: i["nome"])  # histórico em ordem de nome dentro do mesmo dia
+    historico_produtos.sort(key=lambda i: i["ultimo_dia"], reverse=True)  # dia mais recente primeiro no histórico
     lista = list(produtos.values())
     limpeza = [p for p in lista if p.get("area") == "limpeza"]
     demais = [p for p in lista if p.get("area") != "limpeza"]
