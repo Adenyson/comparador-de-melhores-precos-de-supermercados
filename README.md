@@ -137,7 +137,20 @@ verdade e o `dados.json` da página é gerado dele.
 
 Os preços dos dias anteriores aparecem na área **Histórico** da página,
 com gráfico de linha (eixo Y = preço em R$, eixo X = dia, uma linha por
-mercado) e a data de cada preço guardado. Em 16/12/2026 o banco foi
+mercado) e a data de cada preço guardado. A separação é sempre
+**produto → marca → loja → preço por dia**: as marcas ficam dentro do
+produto, cada marca tem o preço dela por loja, e o histórico casa
+dentro da mesma marca do mesmo tipo de produto, por loja, dia a dia —
+sem misturar marcas nem lojas na mesma série. A tabela do histórico
+segue a mesma separação: produto, marca, loja, data e preço no app.
+
+O nome lido do folheto muda de um dia para outro (palavra grudada pelo
+leitor, erro de uma letra, descrição a mais ou a menos). Quem casa os
+dias é `identidade_produto.py`: o nome vira tipo, marca e medida, e
+dois nomes só casam sendo o mesmo tipo, da mesma marca e da mesma
+medida. Filé de peito nunca casa com peito, linguiça só casa dentro da
+mesma marca, e nome ambíguo (sem marca, casando com duas marcas) não
+casa com nenhuma — melhor juntar histórico do que misturar produto. Em 16/12/2026 o banco foi
 populado uma única vez, por fora da varredura comum, com os folhetos
 arquivados dos dois meses anteriores que provaram no rodapé valer para
 as lojas cadastradas — é carga de dados, não funcionalidade do programa:
@@ -204,6 +217,7 @@ comparador-de-melhores-precos-de-supermercados/
 ├── instagram_ofertas.py  # adaptador de ofertas do Instagram
 ├── online.py             # busca em lojas online (Mercado Livre, Amazon)
 ├── banco.py              # PostgreSQL: esquema, histórico e dados da página
+├── identidade_produto.py # casa o histórico entre dias por tipo, marca e medida
 ├── servidor.py           # página, API e botão Forçar atualização
 ├── catalogo_lojas.json   # lojas das regiões da família
 ├── site/                 # página, dados.json gerado e fotos dos produtos
