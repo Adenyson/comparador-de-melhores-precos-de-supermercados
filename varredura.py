@@ -65,7 +65,7 @@ REFERENCIAS_LIMPEZA = [
 _CACHE_OCR = {}
 
 sys.path.insert(0, BASE)
-import banco
+import banco  # banco de produtos, lojas e histórico
 import identidade_produto as identidade  # nome limpo, categoria e casamento tipo e marca  # noqa: E402
 import fontes_lojas  # noqa: E402
 
@@ -490,7 +490,7 @@ def extrair_itens_pagina(imagem_path):
                  if abs(p["cx"] - preco["cx"]) <= faixa_x * 1.6
                  and abs(p["cy"] - preco["cy"]) <= 90]
         unidade = "kg" if any("quilo" in t or t in ("kg", "pc/kg", "pc") for t in perto) or "pc/kg" in normalizar(nome) \
-            else "un"
+            else "un"  # peça por quilo vira kg, resto unidade
         itens.append({
             "nome_bruto": nome, "valor": preco["valor"], "eh_app": eh_app,
             "unidade": unidade,
@@ -1074,7 +1074,7 @@ def varredura(origem="manual"):  # varredura comum do dia, só folhetos válidos
     detalhes["sem_oferta"] = sem_oferta
     detalhes["nota"] = (
         f"Preços só no app, dos folhetos válidos em {hoje:%d/%m/%Y}, "
-        "lidos automaticamente das páginas dos folhetos. "
+        lidos automaticamente das páginas dos folhetos. "  # nota em linguagem simples
         "Folhetos estaduais/regionais de SP que valem para estas lojas fora "
         "das exceções do rodapé. Item com oferta no folheto mas sem preço "
         "no app aparece como \"sem preço no app\". Linguiça: somente "

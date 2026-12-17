@@ -419,7 +419,7 @@ def dados_publicados(conn):
             return None
         cur.execute(
             """
-            SELECT p.nome, p.area, p.categoria, p.imagem, p.imagem_origem, o.loja_id,
+            SELECT p.nome, p.area, p.categoria, p.imagem, p.imagem_origem, o.loja_id, -- produto, foto verificada e loja do histórico
                    o.preco_app, o.sem_preco_app, o.unidade, o.por_kg,
                    o.por_litro, o.validade_texto, o.nota
             FROM ofertas o JOIN produtos p ON p.id = o.produto_id

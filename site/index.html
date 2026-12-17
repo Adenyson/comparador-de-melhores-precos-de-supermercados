@@ -559,7 +559,7 @@ function empateAtacadao(precos){
 // Mostra a foto do produto ou um espaço limpo com o nome quando não há foto verificada.
 function thumbHTML(item){
   if(item.imagem){
-    return `<div class="thumb"><img src="${esc(item.imagem)}" alt="${esc(item.nome)}" loading="lazy" onerror="this.parentElement.innerHTML='<div class=&quot;placeholder&quot;><b>Sem foto verificada</b></div>'"></div>`;
+    return `<div class="thumb"><img src="${esc(item.imagem)}" alt="${esc(item.nome)}" loading="lazy" onerror="this.parentElement.innerHTML='<div class=&quot;placeholder&quot;><b>Sem foto verificada</b></div>'"></div>`; // foto verificada, erro vira espaço limpo
   }
   return `<div class="thumb"><div class="placeholder"><b>${esc(item.nome)}</b><span>Imagem ainda não disponível</span></div></div>`;
 }
@@ -854,7 +854,7 @@ function cardHTML(item){
   if(item.validade) tags.push(`<span class="tag valid">válido ${esc(item.validade)}</span>`); // validade escapada
   if(empateAtacadao(item.precos)) tags.push('<span class="tag tie">empate nos dois Atacadão</span>');
   if(item.status) tags.push(`<span class="tag valid">${esc(item.status)}</span>`); // situação escapada
-  return `<article class="card" data-nome="${esc((item.nome+' '+(item.categoria||'')).toLowerCase())}">
+  return `<article class="card" data-nome="${esc((item.nome+' '+(item.categoria||'')).toLowerCase())}"> <!-- cartão com nome escapado -->
     ${thumbHTML(item)}
     <div class="body">
       <h3 class="name">${esc(item.nome)}</h3>
@@ -1366,7 +1366,7 @@ document.getElementById('esqueci-senha').addEventListener('click',async e=>{
   const status=document.getElementById('auth-status');
   const email=document.getElementById('auth-email').value.trim();
   if(!email){ status.textContent='Digite seu e-mail acima e toque em Esqueci minha senha de novo.'; return; }
-  let r; try{r=await fetch('esqueci-senha',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
+  let r; try{r=await fetch('esqueci-senha' /* pedido de senha com tratamento de erro */,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
   const resp=await r.json().catch(()=>({}));
   status.textContent=resp.mensagem||'Se o e-mail estiver cadastrado, o pedido foi registrado.';}catch(e){status.textContent='Não consegui registrar o pedido agora. Tente de novo.';} // falha de rede com aviso
 });
@@ -1522,7 +1522,7 @@ document.getElementById('lista-limpar').addEventListener('click',()=>{ if(!confi
   salvarLista(); renderLista(); render();
 });
 
-if(localStorage.getItem('comparador-fonte-grande')){document.documentElement.classList.add('fonte-grande');const bf=document.getElementById('menu-fonte');bf.setAttribute('aria-pressed','true');bf.textContent='Letra maior: ligado';}
+if(localStorage.getItem('comparador-fonte-grande')){document.documentElement.classList.add('fonte-grande');const bf=document.getElementById('menu-fonte');bf.setAttribute('aria-pressed','true');bf.textContent='Letra maior: ligado';} // letra maior guardada
 </script>
 <script>
 // Versão automática: fase.commits, calculada pelo servidor em /versao.json
