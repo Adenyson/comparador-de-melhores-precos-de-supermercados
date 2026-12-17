@@ -223,7 +223,7 @@ def nome_mais_limpo(nomes_com_dia):  # escolhe o nome mais limpo do grupo para m
         nome, ultimo_dia = item  # nome e último dia em que ele apareceu
         palavras, medidas = identidade(nome)  # palavras e medidas do nome
         desconhecidas = [p for p in palavras if p not in VOCABULARIO and p not in MARCAS and p not in TIPOS_PALAVRA]  # palavras estranhas do nome lido
-        return (len(desconhecidas) * 3 + len(palavras) - (1 if medidas else 0), tuple(-int(parte) for parte in ultimo_dia.split("-")))  # menos estranha e mais curta vence, desempata pelo dia mais recente
+        return (len(desconhecidas) * 3 + len(palavras) - (1 if medidas else 0), len(nome), tuple(-int(parte) for parte in ultimo_dia.split("-")))  # menos estranha e mais curta vence, desempata pelo dia mais recente
     return min(nomes_com_dia, key=nota)[0]  # devolve o nome mais limpo do grupo
 def separar_tipo_marca(nome):  # separa o nome em produto (tipo) e marca, para a tabela e para a tela
     texto = sem_acento(nome)  # nome sem acento em minúsculas para achar o tipo

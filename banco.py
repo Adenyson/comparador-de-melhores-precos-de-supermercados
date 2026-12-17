@@ -310,7 +310,8 @@ def gravar_varredura(conn, produtos, origem, detalhes, publicar, data=None):  # 
 
 
 
-_cache_grupos = {}  # grupos tipo e marca guardados por conjunto de nomes, para a página não recalcular
+_cache_grupos = {}  # grupos tipo e marca guardados
+_cache_grupo_nome = {}  # grupo tipo e marca guardado por nome atual por conjunto de nomes, para a página não recalcular
 def agrupar_variantes(nomes):  # agrupa variantes de nome do mesmo tipo e da mesma marca, com memória
     chave_cache = hash(tuple(sorted(nomes)))  # resumo do conjunto de nomes desta montagem
     if chave_cache not in _cache_grupos:  # conjunto de nomes ainda não agrupado neste processo
@@ -319,6 +320,14 @@ def agrupar_variantes(nomes):  # agrupa variantes de nome do mesmo tipo e da mes
         _cache_grupos[chave_cache] = identidade.agrupar_nomes(list(nomes))  # agrupa tipo e marca uma vez só
     return _cache_grupos[chave_cache]  # devolve os grupos guardados
 def grupo_do_nome(nome, grupos):  # acha o grupo tipo e marca de um nome, exato ou pelo casamento seguro
+    if nome in _cache_grupo_nome:  # nome já casado neste processo
+        return _cache_grupo_nome[nome]  # devolve o grupo guardado do nome
+    grupo_achado = _grupo_do_nome_sem_memoria(nome, grupos)  # casa o nome com o grupo dele
+    if len(_cache_grupo_nome) > 2000:  # memória de nomes não cresce sem limite
+        _cache_grupo_nome.clear()  # limpa nomes antigos guardados
+    _cache_grupo_nome[nome] = grupo_achado  # guarda o grupo deste nome
+    return grupo_achado  # devolve o grupo do nome
+def _grupo_do_nome_sem_memoria(nome, grupos):  # casa o nome com o grupo tipo e marca dele, sem memória
     for grupo in grupos:  # passa pelos grupos tipo e marca
         if nome in grupo:  # nome é uma variante conhecida do grupo
             return grupo  # devolve o grupo do nome exato
