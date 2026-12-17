@@ -52,7 +52,7 @@ SUPLEMENTO_SP = [  # folhetos de São Paulo do outro agregador, conferidos pelo 
 ]  # fim dos folhetos do suplemento de São Paulo
 def baixar(url):  # baixa página ou imagem do arquivo de encartes
     pedido = urllib.request.Request(url, headers=UA)  # pedido identificado como navegador comum
-    with urllib.request.urlopen(pedido, timeout=60) as resposta:  # baixa o conteúdo pedido
+    with urllib.request.urlopen(pedido, timeout=20) as resposta:  # baixa o conteúdo pedido, sem travar a carga num site lento
         return resposta.read()  # devolve o conteúdo baixado
 def lojas_candidatas(conn):  # lojas cadastradas que podem receber folheto antigo, por rede do arquivo
     candidatas = {rede: {} for rede in REDES_ARQUIVO}  # mapa de rede do arquivo para lojas candidatas
