@@ -886,8 +886,21 @@ def _repassar(cliente, destino):
     bombear(remoto, cliente)
 
 
-if __name__ == "__main__":
-    threading.Thread(target=ponte_postgres, daemon=True).start()
+def aquecer_historico():  # monta os dados uma vez na subida, para a primeira visita não esperar o agrupamento
+    try:  # aquecimento não pode derrubar o servidor
+        conn = banco.conectar()  # abre a conexão do aquecimento
+        try:  # garante fechar a conexão do aquecimento
+            banco.garantir_schema(conn)  # garante tabelas e chave de identidade
+            banco.dados_publicados(conn)  # agrupa tipo e marca e guarda em memória
+        finally:  # fecha a conexão aconteça o que acontecer
+            conn.close()  # fecha a conexão do aquecimento
+    except Exception:  # noqa: BLE001  # banco fora do ar na subida não impede servir a página
+        pass  # segue sem aquecer, a primeira visita monta os dados
+
+
+if __name__ == "__main__":  # programa chamado direto sobe o servidor
+    threading.Thread(target=ponte_postgres, daemon=True).start()  # ponte do Power BI em segundo plano
+    threading.Thread(target=aquecer_historico, daemon=True).start()  # agrupamento do histórico aquecido em segundo plano
     porta = int(os.environ.get("PORT", "8899"))
     print(f"Comparador servindo em 0.0.0.0:{porta}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", porta), Handler).serve_forever()
