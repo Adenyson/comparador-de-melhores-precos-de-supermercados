@@ -663,7 +663,7 @@ function resumoHTML(item){
     if(!ordenados.length) continue; // loja sem dia medido não entra no veredito
     const atual=ordenados[ordenados.length-1][1]; // preço mais recente guardado nesta loja
     const dataAtual=ordenados[ordenados.length-1][0]; // dia do preço mais recente guardado
-    if(!escolha || atual<escolha.atual) escolha={lojaId,ordenados,atual,dataAtual}; // fica o mercado com menor preço mais recente
+    if(!escolha || dataAtual>escolha.dataAtual || (dataAtual===escolha.dataAtual && ordenados.length>escolha.ordenados.length)) escolha={lojaId,ordenados,atual,dataAtual}; // fica o mercado com preço mais recente e mais dias medidos
   } // fim da escolha do mercado do veredito
   let classe='sem-base', texto;
   if(!escolha || escolha.ordenados.length<4){
@@ -755,7 +755,7 @@ function analisarItem(item){
   const marca=resto||nome;
   const tipoTitulo=tipo.charAt(0).toUpperCase()+tipo.slice(1);
   return {tipo:tipoTitulo,marca,qtd,qtdLabel,qtdKg,qtdLitro,
-    chave:[item.area,item.categoria||'',semAcento(tipo),qtd].join('|')};
+    chave:[item.area,semAcento(tipo),qtd].join('|')}; // grupo é o produto e a quantidade, marcas dentro
 }
 // Lista as ofertas do item por loja, com marca, preço e preço por quilo ou litro.
 function ofertasDoItem(item,analise){
@@ -823,14 +823,14 @@ function agruparHTML(itens,termo,modoHistorico){ // agrupa por produto com as ma
   return ordem.map(entrada=>{
     if(entrada.solo){
       const item=entrada.solo;
-      return (!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))?(modoHistorico?historicoCardHTML(item):cardHTML(item)):''; // produto de uma marca só no cartão dele
+      return (!termo || semAcento(item.nome+' '+(item.categoria||'')).includes(semAcento(termo)))?(modoHistorico?historicoCardHTML(item):cardHTML(item)):''; // produto de uma marca só no cartão dele, busca sem acento
     }
     const g=entrada.grupo;
     if(g.itens.length<2){
       const item=g.itens[0].item;
-      return (!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))?(modoHistorico?historicoCardHTML(item):cardHTML(item)):''; // produto de uma marca só no cartão dele
+      return (!termo || semAcento(item.nome+' '+(item.categoria||'')).includes(semAcento(termo)))?(modoHistorico?historicoCardHTML(item):cardHTML(item)):''; // produto de uma marca só no cartão dele, busca sem acento
     }
-    const bate=!termo || g.itens.some(({item})=>((item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))
+    const bate=!termo || g.itens.some(({item})=>(semAcento(item.nome+' '+(item.categoria||'')).includes(semAcento(termo))) // grupo aparece na busca sem acento
       || semAcento(g.analise.tipo).includes(semAcento(termo)));
     return bate?grupoCardHTML(g,modoHistorico):''; // produto com as marcas dentro e o preço por loja
   }).join('');
@@ -876,7 +876,7 @@ function render(){
   if(!DADOS) return;
   const termo=document.getElementById('busca').value.trim().toLowerCase();
   const soFav=document.getElementById('so-favoritos')?.checked;
-  const ok=item=>(!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo)) && (!soFav || FAVORITOS.has(item.nome));
+  const ok=item=>(!termo || semAcento(item.nome+' '+(item.categoria||'')+' '+(item.variantes||[]).join(' ')).includes(semAcento(termo))) && (!soFav || FAVORITOS.has(item.nome)); // busca acha com ou sem acento, também pelas variantes do nome
 
   const ordem=['Boi','Frango','Linguiça Aurora','Linguiça'];
   const misturas=ordenarItens((DADOS.produtos||[]).filter(p=>p.area==='misturas'&&ok(p)));
