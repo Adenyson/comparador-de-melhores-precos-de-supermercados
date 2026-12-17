@@ -854,7 +854,8 @@ function cardHTML(item){
   if(item.validade) tags.push(`<span class="tag valid">válido ${esc(item.validade)}</span>`); // validade escapada
   if(empateAtacadao(item.precos)) tags.push('<span class="tag tie">empate nos dois Atacadão</span>');
   if(item.status) tags.push(`<span class="tag valid">${esc(item.status)}</span>`); // situação escapada
-  const cartao = `<article class="card"> // cartão do produto com nome limpo
+  const cartao = // cartão do produto com nome limpo
+    `<article class="card">
     ${thumbHTML(item)}
     <div class="body">
       <h3 class="name">${esc(item.nome)}</h3>
