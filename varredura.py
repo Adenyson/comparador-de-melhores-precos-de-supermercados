@@ -833,8 +833,7 @@ def _baixar_paginas(urls, prefixo, referer=None):  # baixa as páginas do folhet
     try:  # registrar o folheto não pode derrubar a varredura
         conn = banco.conectar()  # abre uma conexão só para registrar todas as páginas
         try:  # garante fechar a conexão no fim, mesmo com erro
-            banco.garantir_schema(conn)  # garante as tabelas uma vez só, nunca por página
-            with conn.cursor() as cur:  # abre o cursor do registro em lote
+            with conn.cursor() as cur:  # abre o cursor do registro em lote, tabelas já garantidas no começo da varredura
                 import psycopg2.extras  # biblioteca de gravação em lote do banco
                 psycopg2.extras.execute_values(cur, "INSERT INTO folhetos_registro (url, arquivo, sha256) VALUES %s ON CONFLICT DO NOTHING", registros)  # registra todas as páginas numa consulta só
             conn.commit()  # confirma os registros de uma vez só

@@ -219,9 +219,15 @@ def conectar():
     )
 
 
-# Cria as tabelas se ainda não existirem: lojas, produtos, ofertas, histórico, usuários, sessões e acompanhados. Rodar de novo não apaga nada.
-def garantir_schema(conn):
-    with conn.cursor() as cur:
+_SCHEMA_GARANTIDO = False  # tabelas já garantidas neste processo, para não repetir a cada pedido
+
+
+# Cria as tabelas se ainda não existirem, uma vez por processo: lojas, produtos, ofertas, histórico, usuários, sessões e acompanhados.
+def garantir_schema(conn):  # garante as tabelas uma vez por processo, sem travar os outros fios
+    global _SCHEMA_GARANTIDO  # marca do processo de que as tabelas já foram garantidas
+    if _SCHEMA_GARANTIDO:  # tabelas já garantidas neste processo
+        return  # não repete a criação nem trava o banco de novo
+    with conn.cursor() as cur:  # abre o cursor da criação das tabelas
         cur.execute(SCHEMA)
         for loja in LOJAS:
             cur.execute(
@@ -233,7 +239,8 @@ def garantir_schema(conn):
                 "url_folhetos=EXCLUDED.url_folhetos, slug=EXCLUDED.slug",
                 loja,
             )
-    conn.commit()
+    conn.commit()  # confirma as tabelas e lojas iniciais de uma vez só
+    _SCHEMA_GARANTIDO = True  # marca que as tabelas já estão garantidas neste processo
 
 
 # Procura o produto pelo nome padronizado; se não existir, cadastra e devolve o identificador dele.
