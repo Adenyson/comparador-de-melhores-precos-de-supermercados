@@ -1074,7 +1074,7 @@ def varredura(origem="manual"):  # varredura comum do dia, só folhetos válidos
     detalhes["sem_oferta"] = sem_oferta
     detalhes["nota"] = (
         f"Preços só no app, dos folhetos válidos em {hoje:%d/%m/%Y}, "
-        lidos automaticamente das páginas dos folhetos. "  # nota em linguagem simples
+        "lidos automaticamente das páginas dos folhetos. "  # nota em linguagem simples
         "Folhetos estaduais/regionais de SP que valem para estas lojas fora "
         "das exceções do rodapé. Item com oferta no folheto mas sem preço "
         "no app aparece como \"sem preço no app\". Linguiça: somente "

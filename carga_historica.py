@@ -72,6 +72,8 @@ def lojas_candidatas(conn):  # lojas cadastradas que podem receber folheto antig
         palavras_bairro = varredura.normalizar(bairro or "").split()  # palavras do bairro da loja, separadas
         if len(palavras_bairro) >= 2:  # bairro com duas palavras ou mais, como cidade sao mateus
             palavras.append("".join(palavras_bairro[-2:]))  # guarda as duas últimas palavras juntas, como saomateus
+        if "saomateus" in varredura.normalizar(cidade or "").replace(" ", "") or "saomateus" in bairro_compacto:  # loja de São Mateus citada pelo bairro
+            palavras.append("saomateus")  # São Mateus também prova a loja
         for rede_arquivo, (trecho_rede, _prefixo) in REDES_ARQUIVO.items():  # passa pelas redes do arquivo de encartes
             if trecho_rede in rede_norm and palavras:  # loja desta rede com palavra de prova
                 candidatas[rede_arquivo][loja_id] = palavras  # loja entra como candidata desta rede
@@ -132,7 +134,7 @@ def registrar_paginas(conn, rede, folheto, urls, caminhos):  # registra as pági
 def texto_rodape(caminhos):  # lê só a faixa do rodapé das páginas, pré-filtro barato antes da leitura completa
     from PIL import Image  # biblioteca de imagem, para recortar a faixa do rodapé
     textos = []  # textos lidos dos rodapés das páginas escolhidas
-    escolhidas = list(dict.fromkeys(caminhos[:2] + caminhos[-2:])) if caminhos else []  # primeiras e últimas páginas, onde fica a lista de lojas
+    escolhidas = list(dict.fromkeys(caminhos))  # todas as páginas distintas, prova pode estar em página interna
     for caminho in escolhidas:  # passa por cada página escolhida do rodapé
         imagem = Image.open(caminho).convert("RGB")  # abre a página do folheto como imagem
         largura, altura = imagem.size  # tamanho da página do folheto
@@ -205,7 +207,7 @@ def conferir_folheto(rede, folheto, candidatas_rede, urls_prontas=None):  # conf
         if not urls:  # folheto sem página legível no arquivo
             guardar_decisao(conn, rede, folheto["id"], "sem páginas legíveis no arquivo", [], 0)  # guarda a decisão de folheto sem página
             return {"id": str(folheto["id"]), "inicio": str(folheto["inicio"]), "fim": str(folheto["fim"]), "url": folheto["url"], "resultado": "sem páginas legíveis no arquivo", "lojas": [], "itens": 0}  # devolve o resultado sem página legível
-        numeros_rodape = sorted(set([0, 1, len(urls) - 2, len(urls) - 1]) & set(range(len(urls))))  # páginas do pré-filtro do rodapé: primeiras e últimas
+        numeros_rodape = list(range(len(urls)))  # rodapé de todas as páginas distintas, sem repetir página
         caminhos_rodape = [baixar_pagina(rede, folheto, numero, urls[numero]) for numero in numeros_rodape]  # baixa só as páginas do rodapé primeiro
         rodape = texto_rodape(caminhos_rodape)  # lê só a faixa do rodapé, pré-filtro barato
         loja_ids = lojas_atendidas(candidatas_rede, rodape)  # lojas provadas pelo rodapé deste folheto
@@ -251,7 +253,7 @@ def folhetos_suplemento(pulados=None):  # monta os folhetos do suplemento, pulan
                 pagina_url = url if numero == 1 else f"{url}?page={numero}"  # endereço desta página do suplemento
                 texto = baixar(pagina_url).decode("utf-8", "ignore")  # conteúdo desta página do suplemento
                 urls.extend(sorted(set(re.findall(r"https://na\.leafletscdn\.com/thumbor/[^\"' ]+/com\.br/data/\d+/" + fid + r"/\d+\.jpg", texto))))  # imagens das páginas achadas nesta página
-            folheto["urls"] = urls  # guarda os endereços das páginas do suplemento
+            folheto["urls"] = list(dict.fromkeys(urls))  # páginas distintas do suplemento, sem repetir a primeira
         except Exception as exc:  # suplemento falhou antes da conferência do rodapé
             folheto["erro"] = str(exc)  # guarda o erro honesto do suplemento
             folheto.setdefault("inicio", datetime.date.today())  # data provisória só para o relatório da falha
