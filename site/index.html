@@ -702,8 +702,8 @@ function resumoHTML(item){
 }
 
 /* Agrupamento de equivalentes: mesmo tipo e mesma quantidade, mudando só a marca. */
-const TIPOS_EQUIVALENTES=[
- 'filé coxas/sobrecoxas','filé de peito frango','peito frango sem osso/pele','peito frango com osso',
+const TIPOS_EQUIVALENTES=[ // tipos de produto que agrupam marcas dentro do mesmo produto
+ 'acém ou paleta sem osso','coxas e sobrecoxas','filé de tilápia','tilápia','ovo branco','brócolis','açaí','alho granel','cereja importada','filé coxas/sobrecoxas', // tipos das carnes e do hortifruti com marca dentro'filé de peito frango','peito frango sem osso/pele','peito frango com osso',
  'coxas/sobrecoxas','coxa frango','frango a passarinho','meio da asa','empanado frango','steak frango','sassami',
  'carne moída','hambúrguer bovino','hambúrguer','jerked beef dianteiro','jerked beef traseiro',
  'lombo suíno','costelinha suína','bisteca suína','costela suína','camarão','lasanha','pizza','pão queijo','pão alho',
@@ -765,27 +765,17 @@ function ofertasDoItem(item,analise){
     let porKg=p.por_kg||null, porLitro=p.por_litro||null;
     if(!porKg && analise?.qtdKg) porKg=p.preco/analise.qtdKg;
     if(!porLitro && analise?.qtdLitro) porLitro=p.preco/analise.qtdLitro;
-    return {loja,preco:p.preco,unidade:p.unidade||'',porKg,porLitro,marca:analise?analise.marca:item.nome,item,fonte:p.fonte||item.fonte||'folheto · preço no app'};
+    return {loja,preco:p.preco,unidade:p.unidade||'',data:p.data||'',porKg,porLitro,marca:analise?analise.marca:item.nome,item,fonte:p.fonte||item.fonte||'folheto · preço no app'}; // oferta com marca, loja, preço e data quando é histórico
   }).filter(Boolean);
 }
 // Monta o cartão agrupado destacando qual marca e em qual mercado está mais barato.
-function grupoCardHTML(grupo){
+function grupoCardHTML(grupo,modoHistorico){ // cartão do produto com as marcas dentro e o preço por loja de cada marca
   const itens=grupo.itens;
   const ofertas=itens.flatMap(({item,analise})=>ofertasDoItem(item,analise));
   const melhor=ofertas.length?ofertas.reduce((a,b)=>b.preco<a.preco?b:a):null;
   const titulo=grupo.analise.tipo+(grupo.analise.qtdLabel?' '+grupo.analise.qtdLabel:'');
   const imagem=(melhor&&melhor.item.imagem)?melhor.item:(itens.find(x=>x.item.imagem)||{}).item||itens[0].item;
-  const historico={}, precos={};
-  for(const {item} of itens){
-    for(const [loja,pontos] of Object.entries(item.historico||{})){
-      historico[loja]=[...(historico[loja]||[]),...pontos];
-    }
-    for(const [loja,p] of Object.entries(item.precos||{})){
-      if(p && typeof p.preco==='number' && (!precos[loja] || p.preco<precos[loja].preco)) precos[loja]=p;
-      else if(!(loja in precos)) precos[loja]=p;
-    }
-  }
-  const pseudo={nome:titulo,precos,historico};
+  // Histórico não mistura marcas: gráfico e veredito ficam dentro de cada marca, com uma linha por loja. // regra produto, marca, loja e dia
   const linhas=[...itens].sort((a,b)=>{
     const ma=menorPreco(a.item.precos), mb=menorPreco(b.item.precos);
     return (ma===null?Infinity:ma)-(mb===null?Infinity:mb);
@@ -794,18 +784,20 @@ function grupoCardHTML(grupo){
     const ehMelhor=melhor && melhor.item===item;
     const precosLinha=ofs.length?'<div class="prices">'+ofs.map(o=>{
       const best=melhor && o.preco===melhor.preco && o.item===melhor.item;
-      const extra=o.porKg?fmt(o.porKg)+'/kg':(o.porLitro?fmt(o.porLitro)+'/L':'no app · '+o.unidade);
+      const extra=(o.data?'guardado em '+o.data.split('-').reverse().join('/')+' · ':'')+(o.porKg?fmt(o.porKg)+'/kg':(o.porLitro?fmt(o.porLitro)+'/L':'no app · '+o.unidade)); // preço da loja com a data dele no histórico
       return `<div class="price${best?' best':''}"><div class="store">${esc(o.loja.nome)}${best?'<span class="badge">mais barato</span>':''}<small>${esc(o.fonte)} · ${esc(o.loja.endereco||'')}</small></div><div class="value">${fmt(o.preco)}<small>${esc(extra)}</small></div></div>`;
     }).join('')+'</div>':'<p class="note">Sem preço no app nas lojas da comparação.</p>';
     return `<div class="marca-linha${ehMelhor?' melhor':''}">
       <div class="marca-nome-item">${esc(analise.marca)}${ehMelhor?' <span class="badge">marca mais barata</span>':''}</div>
       <div class="marca-completo">${esc(item.nome)}${item.validade?' · válido '+esc(item.validade):''}</div>
       ${precosLinha}
+      ${resumoHTML(item)} // gráfico e veredito só desta marca, uma linha por loja
       <button class="btn-hist" type="button" data-hist="${esc(item.nome)}">Ver histórico de preço</button>
       <div class="hist hidden"></div>
     </div>`;
   }).join('');
-  const banner=melhor?`<div class="grupo-banner">Mais barato: ${esc(melhor.marca)} no ${esc(melhor.loja.nome)} — ${fmt(melhor.preco)}${melhor.porKg?' ('+fmt(melhor.porKg)+'/kg)':(melhor.porLitro?' ('+fmt(melhor.porLitro)+'/L)':'')}</div>`:'';
+  const banner=melhor? // destaque da marca e da loja mais baratas
+    `<div class="grupo-banner">${modoHistorico?'Último preço guardado mais barato':'Mais barato'}: ${esc(melhor.marca)} no ${esc(melhor.loja.nome)} — ${fmt(melhor.preco)}${melhor.porKg?' ('+fmt(melhor.porKg)+'/kg)':(melhor.porLitro?' ('+fmt(melhor.porLitro)+'/L)':'')}</div>`:'';
   return `<article class="card" data-nome="${esc(itens.map(x=>x.item.nome).join(' ').toLowerCase())}">
     ${thumbHTML(imagem)}
     <div class="body">
@@ -813,13 +805,12 @@ function grupoCardHTML(grupo){
       <div class="tags"><span class="tag grupo">${itens.length} marcas agrupadas</span><span class="tag">mesmo tipo e quantidade</span></div>
       ${banner}
       <div class="grupo-marcas">${linhas}</div>
-      ${resumoHTML(pseudo)}
       ${acoesCardHTML(titulo,melhor?melhor.preco:null,melhor?melhor.loja.nome:null)}
     </div>
   </article>`;
 }
 // Agrupa os itens equivalentes e monta os cartões da área, respeitando a busca.
-function agruparHTML(itens,termo){
+function agruparHTML(itens,termo,modoHistorico){ // agrupa por produto com as marcas dentro, também no histórico
   const grupos=new Map(); const ordem=[];
   for(const item of itens){
     const analise=analisarItem(item);
@@ -832,16 +823,16 @@ function agruparHTML(itens,termo){
   return ordem.map(entrada=>{
     if(entrada.solo){
       const item=entrada.solo;
-      return (!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))?cardHTML(item):'';
+      return (!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))?(modoHistorico?historicoCardHTML(item):cardHTML(item)):''; // produto de uma marca só no cartão dele
     }
     const g=entrada.grupo;
     if(g.itens.length<2){
       const item=g.itens[0].item;
-      return (!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))?cardHTML(item):'';
+      return (!termo || (item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))?(modoHistorico?historicoCardHTML(item):cardHTML(item)):''; // produto de uma marca só no cartão dele
     }
     const bate=!termo || g.itens.some(({item})=>((item.nome+' '+(item.categoria||'')).toLowerCase().includes(termo))
       || semAcento(g.analise.tipo).includes(semAcento(termo)));
-    return bate?grupoCardHTML(g):'';
+    return bate?grupoCardHTML(g,modoHistorico):''; // produto com as marcas dentro e o preço por loja
   }).join('');
 }
 
@@ -868,16 +859,17 @@ function cardHTML(item){
 }
 // Cartão da área de histórico: último preço guardado de cada loja com a
 // data dele (ontem continua consultável) e o gráfico Y=preço, X=dia.
-function historicoCardHTML(item){
-  const fmtData=d=>d?d.split('-').reverse().join('/'):'';
-  const linhas=Object.entries(item.precos||{})
-    .filter(([,p])=>p&&typeof p.preco==='number')
-    .sort((a,b)=>a[1].preco-b[1].preco)
-    .map(([lojaId,p])=>{
-      const loja=(DADOS.lojas||[]).find(l=>l.id===lojaId);
-      return `<div class="price"><div class="store">${esc(loja?loja.nome:lojaId)}<small>último preço guardado em ${fmtData(p.data)}</small></div><div class="value">${fmt(p.preco)}<small>no app${p.unidade?' · '+esc(p.unidade):''}</small></div></div>`;
-    }).join('');
-  return `<article class="card" data-nome="${esc(item.nome.toLowerCase())}">${thumbHTML(item)}<div class="body"><h3 class="name">${esc(item.nome)}</h3><div class="tags"><span class="tag valid">guardado de ${fmtData(item.primeiro_dia)} a ${fmtData(item.ultimo_dia)}</span></div><div class="prices">${linhas}</div>${resumoHTML(item)}</div></article>`;
+function historicoCardHTML(item){ // cartão do histórico de um produto e de uma marca, com preço por loja
+  const fmtData=d=>d?d.split('-').reverse().join('/'):''; // data guardada no formato brasileiro
+  const linhas=Object.entries(item.precos||{}) // último preço guardado de cada loja deste produto e desta marca
+    .filter(([,p])=>p&&typeof p.preco==='number') // só loja com preço no app guardado
+    .sort((a,b)=>a[1].preco-b[1].preco) // lojas da mais barata para a mais cara
+    .map(([lojaId,p])=>{ // linha de preço de uma loja, sem misturar loja
+      const loja=(DADOS.lojas||[]).find(l=>l.id===lojaId); // nome da loja deste preço
+      return `<div class="price"><div class="store">${esc(loja?loja.nome:lojaId)}<small>último preço guardado em ${fmtData(p.data)}</small></div><div class="value">${fmt(p.preco)}<small>no app${p.unidade?' · '+esc(p.unidade):''}</small></div></div>`; // preço no app desta loja com a data dele
+    }).join(''); // junta as linhas de preço por loja
+  const produtoMarca=item.produto?`<span class="tag grupo">Produto: ${esc(item.produto)}</span>${item.marca?`<span class="tag">Marca: ${esc(item.marca)}</span>`:''}`:''; // produto e marca separados no cartão
+  return `<article class="card" data-nome="${esc(item.nome.toLowerCase())}">${thumbHTML(item)}<div class="body"><h3 class="name">${esc(item.nome)}</h3><div class="tags">${produtoMarca}<span class="tag valid">guardado de ${fmtData(item.primeiro_dia)} a ${fmtData(item.ultimo_dia)}</span></div><div class="prices">${linhas}</div>${resumoHTML(item)}<button class="btn-hist" type="button" data-hist="${esc(item.nome)}">Ver tabela do histórico</button><div class="hist hidden"></div></div></article>`; // gráfico por loja e tabela produto, marca, loja, data e preço
 }
 // Desenha a tela de comparação inteira a partir dos dados, filtros e busca atuais.
 function render(){
@@ -920,7 +912,7 @@ function render(){
     cobertura.textContent=`Dias guardados: ${dias.map(d=>fmtD(d.data)+' ('+d.produtos+' produtos)').join(' · ')}.`;
   }
   if(caixaHist) caixaHist.innerHTML = hist.length
-    ? hist.slice(0,120).map(historicoCardHTML).join('')
+    ? agruparHTML(hist.slice(0,120),termo,true) // histórico agrupado por produto, marcas dentro, preço por loja
       +(hist.length>120?`<div class="empty">Mostrando 120 de ${hist.length} produtos guardados. Use a busca acima para encontrar qualquer um, inclusive os de ontem.</div>`:'')
     : '<div class="empty">Ainda sem preço guardado de dia anterior. Ele aparece aqui conforme as varreduras diárias forem guardando os preços.</div>';
 
@@ -997,9 +989,9 @@ document.addEventListener('click',async e=>{
       caixa.innerHTML='Sem histórico ainda para este item. Ele entra no acompanhamento a partir da primeira varredura em que aparecer.';
       return;
     }
-    caixa.innerHTML='<table><tr><th>Data</th><th>Loja</th><th>Preço no app</th></tr>'+
-      resp.historico.map(h=>`<tr><td>${h.data.split('-').reverse().join('/')}</td><td>${esc(h.loja)}</td><td>${h.preco_app!==null?fmt(h.preco_app)+(h.unidade?' / '+esc(h.unidade):''):'sem preço no app'}</td></tr>`).join('')+
-      '</table>';
+    caixa.innerHTML='<table><tr><th>Produto</th><th>Marca</th><th>Loja</th><th>Data</th><th>Preço no app</th></tr>'+ // tabela na mesma separação do gráfico: produto, marca, loja e dia
+      resp.historico.map(h=>`<tr><td>${esc(h.produto||resp.produto||'')}</td><td>${esc(h.marca||resp.marca||'—')}</td><td>${esc(h.loja)}</td><td>${h.data.split('-').reverse().join('/')}</td><td>${h.preco_app!==null?fmt(h.preco_app)+(h.unidade?' / '+esc(h.unidade):''):'sem preço no app'}</td></tr>`).join('')+ // linha da tabela com produto, marca, loja, data e preço no app
+      '</table>'; // fim da tabela do histórico
   }catch(err){
     caixa.innerHTML='Não consegui carregar o histórico agora.';
   }
