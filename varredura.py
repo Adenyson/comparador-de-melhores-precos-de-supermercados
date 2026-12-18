@@ -1077,7 +1077,7 @@ def varredura(origem="manual"):  # varredura comum do dia, só folhetos válidos
         "lidos automaticamente das páginas dos folhetos. "  # nota em linguagem simples
         "Folhetos estaduais/regionais de SP que valem para estas lojas fora "
         "das exceções do rodapé. Item com oferta no folheto mas sem preço "
-        no app mostra o preço normal bem marcado, fora da comparação. Linguiça: somente "
+        no app mostra o preço normal bem marcado, fora da comparação. Linguiça: somente "  # normal marcado fora da comparação
         "toscana Aurora.")
 
     por_loja = {loja["id"]: sum(1 for p in produtos if p["precos"].get(loja["id"]))
