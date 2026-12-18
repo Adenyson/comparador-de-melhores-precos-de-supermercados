@@ -581,7 +581,7 @@ function precosHTML(item){
     const p=item.precos?.[loja.id];
     if(!p || typeof p.preco!=='number'){ // loja sem preço no app deste produto
       if(p && typeof p.preco_normal==='number'){ // folheto tinha preço normal guardado
-        return `<div class="price none"><div class="store">${esc(loja.nome)}<small>${esc(loja.endereco||'')}</small></div><div class="value">${fmt(p.preco_normal)}<small>preço normal, sem preço no app${p.unidade?' · '+esc(p.unidade):''}</small></div></div>`; // normal bem marcado, fora do menor preço
+        return `<div class="price none"><div class="store">${esc(loja.nome)}<small>${esc(loja.endereco||'')}</small></div><div class="value">${fmt(p.preco_normal)}<small>preço normal, sem preço no app</small></div></div>`; // normal bem marcado, fora do menor preço
       } // fim do preço normal marcado
       const txt = p && p.sem_preco_app ? 'sem preço no app' : 'não está no folheto'; // sem normal guardado, texto honesto
       return `<div class="price none"><div class="store">${esc(loja.nome)}<small>${esc(loja.endereco||'')}</small></div><div class="value">${txt}</div></div>`; // loja escapada
