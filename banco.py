@@ -182,7 +182,7 @@ WITH validas AS ( -- varreduras que valem para o histórico, uma do dia por vez
 ) -- fim das varreduras válidas do histórico
 SELECT o.data, p.nome AS produto, p.area, p.categoria, l.nome AS loja, -- dia, produto e loja do preço
        o.preco_app, o.preco_normal, o.sem_preco_app, o.unidade, o.por_kg, -- app, normal marcado, unidade e por quilo o.por_litro, -- preço no app, normal marcado e valores por quilo/litro
-       o.validade_inicio, o.validade_fim, o.nota, p.chave_identidade -- validade, observação e chave tipo e marca do produto
+       o.validade_inicio, o.validade_fim, o.nota, p.chave_identidade, o.preco_normal -- validade, chave do produto e normal marcado no fim
 FROM ofertas o -- preços gravados de cada varredura
 JOIN produtos p ON p.id = o.produto_id -- nome e área do produto
 JOIN lojas l ON l.id = o.loja_id -- nome da loja do preço
