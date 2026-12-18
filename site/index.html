@@ -421,7 +421,7 @@ section{padding:22px 0 4px}
     <div class="lojas-box">
       <div id="lista-itens"></div>
       <div id="lista-totais"></div>
-      <p class="note" style="margin-top:12px">Preços são só os do app nos folhetos válidos. Item sem preço no app naquele mercado aparece marcado dentro da seção dele, sem inventar preço. O selo de compra mais barata só aparece em mercado com todos os itens da lista.</p>
+      <p class="note" style="margin-top:12px">Preços são só os do app nos folhetos válidos. Item sem preço no app naquele mercado mostra o preço normal bem marcado dentro da seção dele, fora do total. O selo de compra mais barata só aparece em mercado com todos os itens da lista.</p>
       <div class="acoes-card" style="margin-top:12px">
         <a class="btn-acao whats" id="lista-whats" href="#" target="_blank" rel="noopener">Enviar lista no WhatsApp</a>
         <button class="btn-acao" id="lista-limpar" type="button">Limpar lista</button>
@@ -485,7 +485,7 @@ section{padding:22px 0 4px}
   <div class="wrap">
     <p id="nota"></p>
     <p><b>Versão <span data-versao>—</span> — App criado por Adenyson. Para mais contatos, envie um e-mail para adenyson@outlook.com</b></p>
-    <p>Foto só entra quando é do produto exato e verificada; sem foto verificada, o cartão mostra o nome limpo, nunca recorte de folheto com preço. Preços dos folhetos válidos das lojas, considerando apenas o preço no app como o preço pago. Item fora do folheto ou sem preço no app aparece indicado, sem substituição.</p>
+    <p>Foto só entra quando é do produto exato e verificada; sem foto verificada, o cartão mostra o nome limpo, nunca recorte de folheto com preço. Preços dos folhetos válidos das lojas, considerando apenas o preço no app como o preço pago. Item sem preço no app mostra o preço normal bem marcado, fora da comparação; fora do folheto aparece indicado, sem substituição.</p>
   </div>
 </footer>
 
@@ -579,10 +579,13 @@ function precosHTML(item){
   });
   return '<div class="prices">'+lojasOrdenadas.map(loja=>{
     const p=item.precos?.[loja.id];
-    if(!p || typeof p.preco!=='number'){
-      const txt = p && p.sem_preco_app ? 'sem preço no app' : 'não está no folheto';
+    if(!p || typeof p.preco!=='number'){ // loja sem preço no app deste produto
+      if(p && typeof p.preco_normal==='number'){ // folheto tinha preço normal guardado
+        return `<div class="price none"><div class="store">${esc(loja.nome)}<small>${esc(loja.endereco||'')}</small></div><div class="value">${fmt(p.preco_normal)}<small>preço normal, sem preço no app${p.unidade?' · '+esc(p.unidade):''}</small></div></div>`; // normal bem marcado, fora do menor preço
+      } // fim do preço normal marcado
+      const txt = p && p.sem_preco_app ? 'sem preço no app' : 'não está no folheto'; // sem normal guardado, texto honesto
       return `<div class="price none"><div class="store">${esc(loja.nome)}<small>${esc(loja.endereco||'')}</small></div><div class="value">${txt}</div></div>`; // loja escapada
-    }
+    } // fim da loja sem preço no app
     const best = menor!==null && p.preco===menor;
     const extra = p.por_kg ? `${fmt(p.por_kg)}/kg` : (p.por_litro ? `${fmt(p.por_litro)}/L` : `no app · ${p.unidade||''}`);
     return `<div class="price${best?' best':''}"><div class="store">${esc(loja.nome)}${best?'<span class="badge">menor no app</span>':''}<small>${esc(loja.endereco||'')}</small></div><div class="value">${fmt(p.preco)}<small>${esc(extra)}</small></div></div>`; // loja e unidade escapadas
@@ -1004,7 +1007,7 @@ document.addEventListener('click',async e=>{
       return;
     }
     caixa.innerHTML='<div style="overflow-x:auto"><table><tr><th>Produto</th><th>Marca</th><th>Tamanho</th><th>Loja</th><th>Data</th><th>Preço no app</th></tr>'+ // tabela na mesma separação do gráfico: produto, marca, loja e dia
-      resp.historico.map(h=>`<tr><td>${esc(h.produto||resp.produto||'')}</td><td>${esc(h.marca||resp.marca||'—')}</td><td>${esc(h.tamanho||resp.tamanho||'—')}</td><td>${esc(h.loja)}</td><td>${h.data.split('-').reverse().join('/')}</td><td>${h.preco_app!==null?fmt(h.preco_app)+(h.unidade?' / '+esc(h.unidade):''):'sem preço no app'}</td></tr>`).join('')+ // linha da tabela com produto, marca, loja, data e preço no app
+      resp.historico.map(h=>`<tr><td>${esc(h.produto||resp.produto||'')}</td><td>${esc(h.marca||resp.marca||'—')}</td><td>${esc(h.tamanho||resp.tamanho||'—')}</td><td>${esc(h.loja)}</td><td>${h.data.split('-').reverse().join('/')}</td><td>${h.preco_app!==null?fmt(h.preco_app)+(h.unidade?' / '+esc(h.unidade):''):(typeof h.preco_normal==='number'?fmt(h.preco_normal)+' (preço normal, sem preço no app)':'sem preço no app')}</td></tr>`).join('')+ // linha da tabela com produto, marca, loja, data e preço no app
       '</table></div>'; // tabela rola no celular sem estourar
   }catch(err){
     caixa.innerHTML='Não consegui carregar o histórico agora.';
@@ -1461,7 +1464,7 @@ function renderLista(){
         linhas.push({nome,qtd,preco:p.preco,unidade:p.unidade||'',subtotal});
       }else{
         faltam.push(nome);
-        linhas.push({nome,qtd,preco:null,unidade:'',subtotal:null});
+        linhas.push({nome,qtd,preco:null,preco_normal:(p&&typeof p.preco_normal==='number'?p.preco_normal:null),unidade:(p?.unidade||''),subtotal:null}); // normal marcado na lista, fora do total
       }
     }
     return {loja,total,linhas,faltam,completo:faltam.length===0};
@@ -1492,8 +1495,8 @@ function renderLista(){
         <div class="item-mercado sem-preco">
           ${fotoListaHTML(l.nome)}
           <div class="texto-item"><span class="nome-item">${esc(l.nome)}</span>
-          <span class="detalhe-item">${l.qtd} × sem preço no app aqui</span></div>
-          <div class="subtotal">sem preço<br>no app aqui</div>
+          <span class="detalhe-item">${l.qtd} × ${typeof l.preco_normal==='number'?fmt(l.preco_normal)+' preço normal, sem preço no app':'sem preço no app aqui'}</span></div>
+          <div class="subtotal">${typeof l.preco_normal==='number'?fmt(l.preco_normal)+'<br>preço normal':'sem preço<br>no app aqui'}</div>
         </div>`).join('');
       return `<section class="mercado-lista${ehVencedora?' melhor':''}" aria-label="Lista no mercado ${esc(m.loja.nome)}">
         <div class="mercado-cabeca">

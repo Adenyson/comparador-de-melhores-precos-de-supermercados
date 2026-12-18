@@ -654,8 +654,8 @@ def coletar_loja(paginas, loja_id, validade_texto, fonte_url):
             if area is None:
                 continue  # linguiça de outra marca nunca entra
             chave = normalizar(nome)
-            preco = ({"preco": item["valor"], "unidade": item["unidade"]}
-                     if item["eh_app"] else {"sem_preco_app": True})
+            preco = ({"preco": item["valor"], "unidade": item["unidade"]}  # preço no app entra como preço dele
+                     if item["eh_app"] else {"sem_preco_app": True, "preco_normal": item["valor"], "unidade": item["unidade"]})  # sem app, guarda o normal marcado, fora da comparação
             atual = encontrados.get(chave)
             if atual and "preco" in atual["precos"].get(loja_id, {}):
                 continue
